@@ -2844,6 +2844,64 @@
     }
   },
   {
+    "kind": "jd.mask.walkable@1",
+    "description": "Where a character can walk: `out` is 1 on ground no steeper than `max_slope_deg`, not under more than `max_wade_m` of the optional `water` depth, not in the optional `holes` (≥ 0.5) and not painted off-limits in the optional `block` mask (≥ 0.5); `blocked` is 1 only where water, holes or paint block the way — what an engine's navmesh, which measures slope itself, cannot see (export it with `terrain.export_profile {nav}`)",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      },
+      {
+        "name": "water",
+        "ty": "heightfield",
+        "required": false
+      },
+      {
+        "name": "holes",
+        "ty": "heightfield",
+        "required": false
+      },
+      {
+        "name": "block",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      },
+      {
+        "name": "blocked",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "WalkableParams",
+      "type": "object",
+      "properties": {
+        "max_slope_deg": {
+          "description": "The steepest walkable ground, degrees: Unreal 5.8's navmesh agent default is 44°, Unity\n6000.4's 45°.",
+          "type": "number",
+          "format": "float",
+          "default": 44.0
+        },
+        "max_wade_m": {
+          "description": "The deepest water still waded, metres (about knee to thigh).",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "kind": "jd.math.add@1",
     "description": "a + b",
     "inputs": [

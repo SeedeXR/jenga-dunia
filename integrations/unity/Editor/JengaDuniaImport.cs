@@ -21,13 +21,79 @@ namespace JengaDunia
         [Serializable] class TreeInst { public float x, y, z, nx, nz, yaw_deg, scale; }
         [Serializable] class Trees { public int count; public TreeInst[] instances; }
         [Serializable] class TreeSide { public string model; public int lods; public float cull_m; }
+        [Serializable] class NavBox { public float[] min_m; public float[] max_m; }
+        [Serializable] class NavDoc { public float max_slope_deg; public NavBox[] boxes; }
         [Serializable] class CaveEntrance { public float u, v, z; public string kind; public bool underwater; }
         [Serializable] class CaveList { public CaveEntrance[] entrances; }
         [Serializable] class WaterDoc { public float[] probe; public string[] layers; }
         [Serializable] class Report
         {
-            public string unity, dir; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
+            public string unity, dir; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
+        }
+
+        /// nav.json → one NavMeshModifierVolume (area 1, Not Walkable) per blocked box under JD_Nav, then
+        /// a NavMeshSurface on the terrain builds the navmesh and the box centres are probed: none
+        /// should lie on it. The AI Navigation package (com.unity.ai.navigation) provides both
+        /// components; they are found by name so the importer compiles without it.
+        static void Navigation(string dir, GameObject terrain, float baseY, Report report)
+        {
+            var path = Path.Combine(dir, "nav.json");
+            if (!File.Exists(path)) return;
+            var doc = JsonUtility.FromJson<NavDoc>(File.ReadAllText(path));
+            var volumeType = Type.GetType("Unity.AI.Navigation.NavMeshModifierVolume, Unity.AI.Navigation");
+            var surfaceType = Type.GetType("Unity.AI.Navigation.NavMeshSurface, Unity.AI.Navigation");
+            if (volumeType == null || surfaceType == null)
+            {
+                report.warnings.Add("nav.json: the AI Navigation package (com.unity.ai.navigation) is not installed — no NavMeshModifierVolumes placed");
+                return;
+            }
+            report.nav_agent_slope = UnityEngine.AI.NavMesh.GetSettingsByIndex(0).agentSlope;
+            if (Mathf.Abs(report.nav_agent_slope - doc.max_slope_deg) > 1.5f)
+                report.warnings.Add($"nav.json asks for {doc.max_slope_deg}° slopes; the default agent climbs {report.nav_agent_slope}° (Navigation ▸ Agents)");
+            // The probes: the centres of boxes at least 4 m across (a narrow strip's navmesh edge can
+            // sit within reach of its centre), on the ground. Before the volumes they should be on
+            // the navmesh (the control); after, none.
+            var probes = new List<Vector3>();
+            foreach (var b in doc.boxes)
+            {
+                if (b.max_m[0] - b.min_m[0] < 4 || b.max_m[1] - b.min_m[1] < 4) continue;
+                var cx = (b.min_m[0] + b.max_m[0]) / 2; var cz = (b.min_m[1] + b.max_m[1]) / 2;
+                probes.Add(new Vector3(cx, terrain.GetComponent<Terrain>().SampleHeight(new Vector3(cx, 0, cz)) + baseY, cz));
+            }
+            int OnMesh() { var n = 0; foreach (var q in probes) if (UnityEngine.AI.NavMesh.SamplePosition(q, out _, 0.25f, UnityEngine.AI.NavMesh.AllAreas)) n++; return n; }
+            var surface = terrain.AddComponent(surfaceType);
+            surfaceType.GetMethod("BuildNavMesh").Invoke(surface, null);
+            report.nav_probes = probes.Count;
+            report.nav_probes_open_before = OnMesh();
+            var parent = new GameObject("JD_Nav");
+            // nav.json: u east, v north, z absolute; the terrain's local frame is x east, z north,
+            // and it stands at y = the range's minimum, so world y = z.
+            foreach (var b in doc.boxes)
+            {
+                var g = new GameObject("blocked");
+                g.transform.SetParent(parent.transform, false);
+                g.transform.position = new Vector3((b.min_m[0] + b.max_m[0]) / 2, (b.min_m[2] + b.max_m[2]) / 2, (b.min_m[1] + b.max_m[1]) / 2);
+                var v = g.AddComponent(volumeType);
+                volumeType.GetProperty("size").SetValue(v, new Vector3(b.max_m[0] - b.min_m[0], b.max_m[2] - b.min_m[2], b.max_m[1] - b.min_m[1]));
+                volumeType.GetProperty("center").SetValue(v, Vector3.zero);
+                volumeType.GetProperty("area").SetValue(v, 1); // Not Walkable
+                report.nav_volumes++;
+            }
+            surfaceType.GetMethod("BuildNavMesh").Invoke(surface, null);
+            report.navmesh_triangles = UnityEngine.AI.NavMesh.CalculateTriangulation().indices.Length / 3;
+            // Only probes that were walkable before count: one already off the navmesh (too steep)
+            // proves nothing about the volume over it.
+            var open = probes.FindAll(q => UnityEngine.AI.NavMesh.SamplePosition(q, out _, 0.25f, UnityEngine.AI.NavMesh.AllAreas));
+            report.nav_probes_blocked = report.nav_probes_open_before - open.Count;
+            if (open.Count > 0)
+                throw new Exception($"{open.Count} of {report.nav_probes_open_before} walkable box centres are still on the navmesh after the volumes");
+            if (report.nav_probes_open_before < probes.Count)
+                report.warnings.Add($"nav: {probes.Count - report.nav_probes_open_before} of {probes.Count} box centres were off the navmesh before the volumes (too steep?): they test nothing");
+            // The baked navmesh lives in memory until saved as an asset (the editor's Bake button does this).
+            var data = surfaceType.GetProperty("navMeshData").GetValue(surface) as UnityEngine.Object;
+            if (data != null) AssetDatabase.CreateAsset(data, "Assets/JengaDunia/NavMesh.asset");
+            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene(), "Assets/JengaDunia/Terrain.unity");
         }
 
         /// The terrain material for the active render pipeline: URP / HDRP Terrain Lit with height-based
@@ -317,6 +383,8 @@ namespace JengaDunia
                 }
                 report.tree_distance = go.GetComponent<Terrain>().treeDistance;
                 go.transform.position = new Vector3(0, side.range_m[0], 0);
+                // After the terrain stands at its height: the volumes and probes are absolute.
+                Navigation(dir, go, side.range_m[0], report);
                 var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
                 UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");
                 AssetDatabase.SaveAssets();

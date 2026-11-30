@@ -5159,6 +5159,32 @@ pub mod graph {
                 side,
                 serde_json::json!({ "model": "pine.fbx", "lods": 3, "cull_m": 300.0 })
             );
+            // Navigation: a layer blocked everywhere (the noise's heights are all ≥ 0.5) is one box
+            // over the whole world; nav does not cut into tiles.
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.export_profile",
+                serde_json::json!({ "profile": "unreal", "dir": dir.path().join("n"), "nav": { "blocked": "height" } }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            let nav: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join("n/nav.json")).expect("nav"))
+                    .expect("json");
+            assert_eq!(nav["max_slope_deg"], 44.0);
+            assert_eq!(nav["boxes"].as_array().map(Vec::len), Some(1));
+            assert_eq!(nav["boxes"][0]["max_m"][0], 630.0);
+            let tiled = call(
+                &reg,
+                &ctx,
+                "terrain.export_profile",
+                serde_json::json!({ "profile": "unreal", "dir": dir.path().join("t"), "tiles": 2, "nav": { "blocked": "height" } }),
+            );
+            assert_eq!(tiled.status, Status::Error);
+            assert!(
+                !dir.path().join("t").exists(),
+                "refused before anything is written"
+            );
         }
 
         #[test]
@@ -6002,6 +6028,34 @@ pub mod terrain {
         /// and a probe point.
         #[serde(default)]
         pub water: bool,
+        /// Navigation: where water, holes or paint block the way (a walkable node's `blocked`
+        /// layer) as boxes in `nav.json`, with the slope limit — the Unity import places a
+        /// NavMeshModifierVolume (Not Walkable) per box, the Unreal one a NavModifierVolume
+        /// (NavArea_Null).
+        #[serde(default)]
+        pub nav: Option<NavExport>,
+    }
+
+    /// `terrain.export_profile {nav}`.
+    #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct NavExport {
+        /// The blocked layer (cells ≥ 0.5 are off-limits).
+        pub blocked: String,
+        /// The slope the engine's agent should climb at most, degrees — written for the importers
+        /// to compare with the engine's own (Unreal 5.8: 44°, Unity 6000.4: 45°).
+        #[serde(default = "nav_slope")]
+        pub max_slope_deg: f32,
+        /// How far the boxes reach below the lowest and above the highest ground they cover,
+        /// metres.
+        #[serde(default = "nav_pad")]
+        pub pad_m: f32,
+    }
+    fn nav_slope() -> f32 {
+        44.0
+    }
+    fn nav_pad() -> f32 {
+        2.0
     }
 
     /// `terrain.scatter` params.
@@ -7521,6 +7575,26 @@ pub mod terrain {
             "Write a Unity or Unreal terrain import set: heightmap in the engine's encoding and row order, one 8-bit weightmap per mask layer, and a README with the computed Terrain Height / Z scale",
             Scope::Export,
             |ctx, p| {
+                // Navigation is settled before anything is written (its layer, its box count).
+                let nav_boxes = match &p.nav {
+                    Some(nav) => {
+                        if p.tiles.is_some() {
+                            return Err(JdError::invalid("nav", "not cut into tiles yet: export the navigation untiled"));
+                        }
+                        if !(nav.max_slope_deg > 0.0 && nav.max_slope_deg <= 90.0 && nav.pad_m >= 0.0 && nav.pad_m.is_finite()) {
+                            return Err(JdError::invalid("nav", "max_slope_deg within (0, 90], pad_m ≥ 0"));
+                        }
+                        let extent = ctx.with_project(|proj| Ok(proj.doc.world.extent_m))?;
+                        let height = ctx.with_layer(&p.layer, |hf| Ok(hf.clone()))?;
+                        let boxes = ctx.with_layer(&nav.blocked, |b| jd_terrain::blocked_boxes(b, &height, extent, nav.pad_m))?;
+                        if boxes.len() > 10_000 {
+                            return Err(JdError::invalid("nav", format!("{} boxes: too many volumes for an engine", boxes.len()))
+                                .next("Blur or inflate the blocked mask so it forms fewer, larger regions."));
+                        }
+                        Some(boxes)
+                    }
+                    None => None,
+                };
                 let dir = if p.dir.is_absolute() { p.dir.clone() } else { ctx.with_project(|proj| Ok(proj.root().join("exports").join(&p.dir)))? };
                 let height = ctx.with_layer(&p.layer, |hf| Ok(hf.clone()))?;
                 let mut masks = Vec::new();
@@ -7656,6 +7730,12 @@ pub mod terrain {
                     if !water.missing.is_empty() {
                         report.notes.push(format!("water layer(s) {} not evaluated: left out of {name} (evaluate the graph, then export again)", water.missing.join(", ")));
                     }
+                }
+                if let (Some(nav), Some(boxes)) = (&p.nav, nav_boxes) {
+                    let doc = serde_json::json!({ "frame": "metres: u east, v north from the south-west corner, z up (absolute, as the heightmap's range)", "extent_m": extent, "max_slope_deg": nav.max_slope_deg, "boxes": boxes });
+                    std::fs::write(dir.join("nav.json"), serde_json::to_vec_pretty(&doc).map_err(|e| JdError::new(ErrorCode::E_INTERNAL, e.to_string()))?)?;
+                    report.files.push("nav.json".to_owned());
+                    report.notes.push(format!("navigation: {} blocked box(es) in nav.json (water, holes, painted); the engine's own navmesh judges slope — {}° here", boxes.len(), nav.max_slope_deg));
                 }
                 let warnings = report.notes.iter().map(|n| Warning::new("W_ENGINE_SIZE", n.clone())).collect();
                 ctx.with_project(|proj| crate::geo::write_attribution_txt(proj, &dir).map(|_| ()))?;

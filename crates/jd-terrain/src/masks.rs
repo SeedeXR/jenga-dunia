@@ -400,9 +400,166 @@ pub fn rule_mask(h: &Heightfield, spacing_m: [f32; 2], rule: &Rule) -> JdResult<
     Ok(out)
 }
 
+/// Where a character can walk: 1 on ground no steeper than `max_slope_deg`, not under more than
+/// `max_wade_m` of `water`, not in a hole (`holes` ≥ 0.5) and not painted off-limits (`block` ≥
+/// 0.5); 0 elsewhere. The second field is 1 only where something other than slope blocks the way —
+/// what an engine's navmesh, which measures slope itself, cannot see.
+pub fn walkable(
+    h: &Heightfield,
+    spacing_m: [f32; 2],
+    max_slope_deg: f32,
+    max_wade_m: f32,
+    water: Option<&Heightfield>,
+    holes: Option<&Heightfield>,
+    block: Option<&Heightfield>,
+) -> JdResult<(Heightfield, Heightfield)> {
+    if !(max_slope_deg > 0.0 && max_slope_deg <= 90.0) {
+        return Err(JdError::invalid("max_slope_deg", "must be within (0, 90]"));
+    }
+    if !(max_wade_m >= 0.0 && max_wade_m.is_finite()) {
+        return Err(JdError::invalid("max_wade_m", "must be ≥ 0"));
+    }
+    for (name, f) in [("water", water), ("holes", holes), ("block", block)] {
+        if f.is_some_and(|f| (f.width(), f.height()) != (h.width(), h.height())) {
+            return Err(JdError::invalid(name, "must match the terrain's size"));
+        }
+    }
+    let slope = crate::sim::slope_mask(h, spacing_m, 90.0)?;
+    let at = |f: Option<&Heightfield>, x, y| f.map_or(0.0, |f| f.get(x, y));
+    let mut blocked = Heightfield::new(h.width(), h.height(), h.tile_size(), h.halo())?;
+    blocked.fill_with(|x, y| {
+        f32::from(u8::from(
+            at(water, x, y) > max_wade_m || at(holes, x, y) >= 0.5 || at(block, x, y) >= 0.5,
+        ))
+    });
+    let mut walk = blocked.clone();
+    walk.fill_with(|x, y| {
+        f32::from(u8::from(
+            blocked.get(x, y) < 0.5 && slope.get(x, y) * 90.0 <= max_slope_deg,
+        ))
+    });
+    Ok((walk, blocked))
+}
+
+/// An axis-aligned box in world metres: `u` east, `v` north from the south-west corner, `z` up.
+#[derive(
+    Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct NavBox {
+    /// South-west, lowest corner `[u, v, z]`.
+    pub min_m: [f32; 3],
+    /// North-east, highest corner.
+    pub max_m: [f32; 3],
+}
+
+/// Cover the cells of `blocked` ≥ 0.5 with as few rectangles as a greedy merge finds (each grows
+/// east, then north, over cells not yet covered), as boxes from `pad_m` under the lowest ground to
+/// `pad_m` over the highest inside them. As the engines lay the exported heightmap out, the first
+/// and last samples sit on the world's edges, so each sample's box reaches half a spacing either
+/// side of it (clamped to the world).
+pub fn blocked_boxes(
+    blocked: &Heightfield,
+    h: &Heightfield,
+    extent_m: [f64; 2],
+    pad_m: f32,
+) -> JdResult<Vec<NavBox>> {
+    if (blocked.width(), blocked.height()) != (h.width(), h.height()) {
+        return Err(JdError::invalid("blocked", "must match the terrain's size"));
+    }
+    let (w, ht) = (h.width() as usize, h.height() as usize);
+    let sp = [
+        extent_m[0] as f32 / (w.max(2) - 1) as f32,
+        extent_m[1] as f32 / (ht.max(2) - 1) as f32,
+    ];
+    let edge = |i: usize, k: usize| ((i as f32 - 0.5) * sp[k]).clamp(0.0, extent_m[k] as f32);
+    let mut done = vec![false; w * ht];
+    let free = |done: &[bool], x: usize, y: usize| {
+        !done[y * w + x] && blocked.get(x as u32, y as u32) >= 0.5
+    };
+    let mut boxes = Vec::new();
+    for y in 0..ht {
+        for x in 0..w {
+            if !free(&done, x, y) {
+                continue;
+            }
+            let mut x1 = x + 1;
+            while x1 < w && free(&done, x1, y) {
+                x1 += 1;
+            }
+            let mut y1 = y + 1;
+            while y1 < ht && (x..x1).all(|i| free(&done, i, y1)) {
+                y1 += 1;
+            }
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for j in y..y1 {
+                for i in x..x1 {
+                    done[j * w + i] = true;
+                    let z = h.get(i as u32, j as u32);
+                    (lo, hi) = (lo.min(z), hi.max(z));
+                }
+            }
+            boxes.push(NavBox {
+                min_m: [edge(x, 0), edge(y, 1), lo - pad_m],
+                max_m: [edge(x1, 0), edge(y1, 1), hi + pad_m],
+            });
+        }
+    }
+    Ok(boxes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walkable_ground_and_the_boxes_that_block_the_rest() {
+        // 1 m cells: a 2 m-deep pond (x 2..5, y 2..4), a 60° bank at x ≥ 8, a painted block at
+        // (0, 7); shallow water (0.3 m) at x = 6 can be waded.
+        let mut h = Heightfield::new(12, 8, 64, 0).expect("hf");
+        h.fill_with(|x, _| {
+            if x >= 8 {
+                (x as f32 - 7.0) * 1.732
+            } else {
+                0.0
+            }
+        });
+        let mut water = h.clone();
+        water.fill_with(|x, y| match (x, y) {
+            (2..=4, 2..=3) => 2.0,
+            (6, _) => 0.3,
+            _ => 0.0,
+        });
+        let mut block = h.clone();
+        block.fill_with(|x, y| f32::from(u8::from((x, y) == (0, 7))));
+        let (walk, blocked) =
+            walkable(&h, [1.0, 1.0], 44.0, 0.5, Some(&water), None, Some(&block)).expect("walk");
+        assert_eq!(walk.get(1, 1), 1.0, "dry flat ground");
+        assert_eq!(walk.get(6, 1), 1.0, "wading depth");
+        assert_eq!((walk.get(3, 2), blocked.get(3, 2)), (0.0, 1.0), "the pond");
+        assert_eq!(
+            (walk.get(10, 4), blocked.get(10, 4)),
+            (0.0, 0.0),
+            "too steep: the engine's own call"
+        );
+        assert_eq!(blocked.get(0, 7), 1.0, "painted off-limits");
+        // 12 × 8 samples over 11 × 7 m: 1 m apart, the first and last on the world's edges.
+        let boxes = blocked_boxes(&blocked, &h, [11.0, 7.0], 1.0).expect("boxes");
+        assert_eq!(
+            boxes,
+            vec![
+                NavBox {
+                    min_m: [1.5, 1.5, -1.0],
+                    max_m: [4.5, 3.5, 1.0]
+                },
+                NavBox {
+                    min_m: [0.0, 6.5, -1.0],
+                    max_m: [0.5, 7.0, 1.0]
+                },
+            ],
+            "the pond as one box, the corner sample as another, half a spacing each side"
+        );
+        assert!(walkable(&h, [1.0, 1.0], 0.0, 0.5, None, None, None).is_err());
+    }
 
     #[test]
     fn a_rule_weights_cells_by_height_and_slope_bands_with_soft_edges() {

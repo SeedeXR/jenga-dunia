@@ -16,6 +16,7 @@ import csv
 import json
 import os
 import re
+import sys
 
 import unreal
 
@@ -89,9 +90,13 @@ def build(csv_path, dest="/Game/JengaDunia/Scatter"):
     lib = unreal.SubobjectDataBlueprintFunctionLibrary
     hism = lib.get_object(lib.get_data(handle))
     hism.set_static_mesh(mesh)
-    # The CSV is the Landscape's frame (Y south, as the heightmap's row 0 is north): Unreal's own.
+    # The CSV is the Landscape's frame (Y south, as the heightmap's row 0 is north) from its
+    # north-west corner: offset by the Landscape's location when the level has one.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import jd_nav  # beside this file: the Landscape's origin
+    ox, oy = jd_nav.landscape_origin()
     transforms = [unreal.Transform(
-        location=[float(r["X"]), float(r["Y"]), float(r["Z"])],
+        location=[ox + float(r["X"]), oy + float(r["Y"]), float(r["Z"])],
         rotation=[0.0, 0.0, float(r["Yaw"])],
         scale=[float(r["Scale"])] * 3) for r in rows]
     hism.add_instances(transforms, False, True)

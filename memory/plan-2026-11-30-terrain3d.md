@@ -23,9 +23,9 @@ Owner, 2026-11-30: "do all 8" (after the Terrain3D comparison: TokisanGames/Terr
 | T3 | 3 | anti-tiling: detiling (per-cell rotation), two scales, macro variation, cliff projection — Studio shader, Unreal material, Blender material (box projection); Unity built-in: noted | done (Blender: baked maps never repeat — nothing to do) |
 | T4 | 4 | colour (tint) + wetness: `blend: multiply` rows (tint = coloured, wet = grey 0.73 + roughness 0.4) masked by `jd.hydrology.wet_ground@1` or a painted mask; viewport + GLB baked, Unreal LandscapeLayerSample multiply, Unity warns | done (1100f9b) |
 | T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | done (2c323b1): `rule` on rows; the brush slope filter is mask × rule (no separate brush param) |
-| T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | done (uncommitted): `*_LOD<n>` FBX → Unity LODGroup prototype + treeDistance; Unreal jd_scatter.py HISM with assembled LODs + cull; scatter `slope_deg` |
+| T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | done (ba3d4ec): `*_LOD<n>` FBX → Unity LODGroup prototype + treeDistance; Unreal jd_scatter.py HISM with assembled LODs + cull; scatter `slope_deg` |
 | T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | done (5a307c0) |
-| T8 | 8 | walkable mask: `jd.mask.walkable@1` (slope, water, holes, paint) → Unity NavMeshModifierVolume / Unreal NavModifierVolume; headless checks | todo |
+| T8 | 8 | walkable mask: `jd.mask.walkable@1` (slope, water, holes, paint) → Unity NavMeshModifierVolume / Unreal NavModifierVolume; headless checks | done (uncommitted): nav.json boxes; Unity navmesh blocking proven (8/8 open → 0); Unreal placement read back |
 | T9 | addendum | sculpt feel (from the release's editor scripts): two-point ramp (drawable, ramps only along the stroke), Shift = smooth / Ctrl = invert while sculpting, brush falloff gamma | todo |
 | T10 | addendum | import sanity: warn when a heightmap's max is ≤ 2 m (0–1 normalised; scale it), height scale/offset on import | todo |
 | T11 | addendum | conservative collision/occluder mesh LODs: min-filtered heights (never above the visible surface) for engines | todo |
@@ -86,3 +86,9 @@ engine, docs, figures viewed, /code-review + /ponytail-review, gates, push after
   (VERIFIED headless: 3 LODs, 56/56 instances). Unity's importer builds the LODGroup from
   `_LOD<n>` names (VERIFIED: lodCount 3). Sidecar `<file>.jd-scatter.json` carries model/lods/cull.
   Shadow distances and align-to-normal not done.
+- 2026-11-30 T8: measured defaults — Unreal 5.8.4 AgentMaxSlope 44° (radius 34 cm, height 144);
+  Unity 6000.4.8f1 agentSlope 45° (climb 0.75, radius 0.5, height 2). River-project probes were
+  off the navmesh before any volume (carved channels too steep) — useless control; a flat checker
+  scene gives 8/8 → 0/8. Unreal navmesh doesn't build in one-shot -ExecutePythonScript (async
+  over ticks): check reads volumes back instead. A spawned NavModifierVolume has a 200 cm
+  CubeBuilder brush and NavArea_Null by default.

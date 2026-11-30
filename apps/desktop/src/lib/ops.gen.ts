@@ -1879,6 +1879,17 @@ quarter of the previous level's triangles. */
 
 export type EngineProfile = "unity" | "unreal";
 
+export type NavExport = {
+  /** The blocked layer (cells ≥ 0.5 are off-limits). */
+  "blocked": string;
+  /** The slope the engine's agent should climb at most, degrees — written for the importers
+to compare with the engine's own (Unreal 5.8: 44°, Unity 6000.4: 45°). */
+  "max_slope_deg"?: number;
+  /** How far the boxes reach below the lowest and above the highest ground they cover,
+metres. */
+  "pad_m"?: number;
+};
+
 export type TerrainExportProfileRequest = {
   /** Target engine. */
   "profile": EngineProfile;
@@ -1905,6 +1916,11 @@ on the terrain plus each waterfall's sheet, as `water.fbx` (Unity) / `water.glb`
 (Unreal) in the terrain frame, and `water.json` listing the file, its bounds, the falls
 and a probe point. */
   "water"?: boolean;
+  /** Navigation: where water, holes or paint block the way (a walkable node's `blocked`
+layer) as boxes in `nav.json`, with the slope limit — the Unity import places a
+NavMeshModifierVolume (Not Walkable) per box, the Unreal one a NavModifierVolume
+(NavArea_Null). */
+  "nav"?: NavExport | null;
 };
 
 export type ProfileSettings = {
@@ -3082,6 +3098,14 @@ export type NodeParams_jd_mask_class_1 = {
   "id": number;
 };
 
+export type NodeParams_jd_mask_walkable_1 = {
+  /** The steepest walkable ground, degrees: Unreal 5.8's navmesh agent default is 44°, Unity
+6000.4's 45°. */
+  "max_slope_deg"?: number;
+  /** The deepest water still waded, metres (about knee to thigh). */
+  "max_wade_m"?: number;
+};
+
 export type NodeParams_jd_math_add_1 = Record<string, unknown>;
 
 export type CurveKind = "smoothstep" | "gamma" | "invert" | "threshold";
@@ -3621,6 +3645,7 @@ export interface NodeKinds {
   "jd.input.heightmap@1": NodeParams_jd_input_heightmap_1;
   "jd.input.layer@1": NodeParams_jd_input_layer_1;
   "jd.mask.class@1": NodeParams_jd_mask_class_1;
+  "jd.mask.walkable@1": NodeParams_jd_mask_walkable_1;
   "jd.math.add@1": NodeParams_jd_math_add_1;
   "jd.math.curve@1": NodeParams_jd_math_curve_1;
   "jd.math.lerp@1": NodeParams_jd_math_lerp_1;

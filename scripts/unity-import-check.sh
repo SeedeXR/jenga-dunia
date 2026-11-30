@@ -21,6 +21,12 @@ if [ -n "$URP" ] && ! grep -q render-pipelines.universal "$PROJ/Packages/manifes
   V=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$(dirname "$(dirname "$UNITY")")/Resources/PackageManager/BuiltInPackages/com.unity.render-pipelines.universal/package.json")
   python3 -c "import json,sys;p=sys.argv[1];m=json.load(open(p));m['dependencies']['com.unity.render-pipelines.universal']=sys.argv[2];json.dump(m,open(p,'w'),indent=2)" "$PROJ/Packages/manifest.json" "$V"
 fi
+if [ "$MODE" != fbx ] && [ -f "$DIR/nav.json" ] && ! grep -q com.unity.ai.navigation "$PROJ/Packages/manifest.json"; then
+  # The AI Navigation package ships with the editor as a tarball: no download.
+  TGZ=$(ls "$(dirname "$(dirname "$UNITY")")"/Resources/PackageManager/Editor/com.unity.ai.navigation-*.tgz 2>/dev/null | sort -V | tail -1)
+  [ -n "$TGZ" ] || { echo "nav.json needs com.unity.ai.navigation, and this editor does not bundle it: add it in the Package Manager" >&2; exit 1; }
+  python3 -c "import json,sys;p=sys.argv[1];m=json.load(open(p));m['dependencies']['com.unity.ai.navigation']='file:'+sys.argv[2];json.dump(m,open(p,'w'),indent=2)" "$PROJ/Packages/manifest.json" "$TGZ"
+fi
 rm -rf "$PROJ/Assets/JengaDunia"
 mkdir -p "$PROJ/Assets/Editor"
 cp "$ROOT/integrations/unity/Editor/JengaDuniaImport.cs" "$PROJ/Assets/Editor/"

@@ -74,6 +74,17 @@
       "description": "Carry the project's water: every published `lakes` / `*_water` depth layer as a surface\non the terrain plus each waterfall's sheet, as `water.fbx` (Unity) / `water.glb`\n(Unreal) in the terrain frame, and `water.json` listing the file, its bounds, the falls\nand a probe point.",
       "type": "boolean",
       "default": false
+    },
+    "nav": {
+      "description": "Navigation: where water, holes or paint block the way (a walkable node's `blocked`\nlayer) as boxes in `nav.json`, with the slope limit — the Unity import places a\nNavMeshModifierVolume (Not Walkable) per box, the Unreal one a NavModifierVolume\n(NavArea_Null).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NavExport"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "additionalProperties": false,
@@ -415,6 +426,32 @@
         }
       },
       "additionalProperties": false
+    },
+    "NavExport": {
+      "description": "`terrain.export_profile {nav}`.",
+      "type": "object",
+      "properties": {
+        "blocked": {
+          "description": "The blocked layer (cells ≥ 0.5 are off-limits).",
+          "type": "string"
+        },
+        "max_slope_deg": {
+          "description": "The slope the engine's agent should climb at most, degrees — written for the importers\nto compare with the engine's own (Unreal 5.8: 44°, Unity 6000.4: 45°).",
+          "type": "number",
+          "format": "float",
+          "default": 44.0
+        },
+        "pad_m": {
+          "description": "How far the boxes reach below the lowest and above the highest ground they cover,\nmetres.",
+          "type": "number",
+          "format": "float",
+          "default": 2.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "blocked"
+      ]
     }
   }
 }

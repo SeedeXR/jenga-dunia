@@ -211,8 +211,16 @@ try:
             s = jd_scatter.build(trees)
             report["scatter"] = s
             scatter_ok = s["instances"] == s["rows"] and s["lods"] == (s["lods_exported"] or 1)
+        # Navigation blocks (nav.json): one NavModifierVolume per box, read back.
+        nav_ok = True
+        if os.path.exists(os.path.join(profile, "nav.json")):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import jd_nav
+            n = jd_nav.verify(profile)
+            report["nav"] = n
+            nav_ok = n["placed"] == n["volumes"]
         # The profile promises a 16-bit grayscale heightmap and 8-bit grayscale weightmaps.
-        report["ok"] = cave_ok and mat_ok and scatter_ok and (
+        report["ok"] = cave_ok and mat_ok and scatter_ok and nav_ok and (
             bool(hm.get("size"))
             and fmt(hm) == "TSF G16"
             and all(fmt(v) == "TSF G8" for v in weights.values())

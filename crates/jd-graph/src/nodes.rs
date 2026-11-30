@@ -777,6 +777,24 @@ struct WetGroundParams {
     #[serde(default = "wet_rise")]
     rise_m: f32,
 }
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WalkableParams {
+    /// The steepest walkable ground, degrees: Unreal 5.8's navmesh agent default is 44°, Unity
+    /// 6000.4's 45°.
+    #[serde(default = "walk_slope")]
+    max_slope_deg: f32,
+    /// The deepest water still waded, metres (about knee to thigh).
+    #[serde(default = "walk_wade")]
+    max_wade_m: f32,
+}
+fn walk_slope() -> f32 {
+    44.0
+}
+fn walk_wade() -> f32 {
+    0.5
+}
+
 fn wet_reach() -> f32 {
     15.0
 }
@@ -1927,6 +1945,24 @@ pub fn register_all(r: &mut Registry) {
         },
     // Scratch: distance and origin (8 B/cell), the passable mask and the heap.
     ).with_memory(24.0));
+    r.register(NodeDef::new::<WalkableParams, _>(
+        "jd.mask.walkable@1",
+        "Where a character can walk: `out` is 1 on ground no steeper than `max_slope_deg`, not under more than `max_wade_m` of the optional `water` depth, not in the optional `holes` (≥ 0.5) and not painted off-limits in the optional `block` mask (≥ 0.5); `blocked` is 1 only where water, holes or paint block the way — what an engine's navmesh, which measures slope itself, cannot see (export it with `terrain.export_profile {nav}`)",
+        vec![
+            port("in", PortType::Heightfield, true),
+            port("water", PortType::Heightfield, false),
+            port("holes", PortType::Heightfield, false),
+            port("block", PortType::Heightfield, false),
+        ],
+        vec![port("out", PortType::Heightfield, false), port("blocked", PortType::Heightfield, false)],
+        |ctx, p, i| {
+            let wp: WalkableParams = params(p)?;
+            let opt = |k: &str| i.get(k).map(|v| v.as_field());
+            let (water, holes, block) = (opt("water"), opt("holes"), opt("block"));
+            let (walk, blocked) = jd_terrain::walkable(field(i, "in")?, spacing_m(ctx), wp.max_slope_deg, wp.max_wade_m, water.map(|w| &**w), holes.map(|w| &**w), block.map(|w| &**w))?;
+            Ok(BTreeMap::from([("out".to_owned(), Value::field(walk)), ("blocked".to_owned(), Value::field(blocked))]))
+        },
+    ).with_memory(12.0));
     r.register(
         NodeDef::new::<OutputParams, _>(
             "jd.output.height@1",
