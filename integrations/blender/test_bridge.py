@@ -125,6 +125,19 @@ missing = [v for v in pv if v not in whole]
 assert not missing and min(v[0] for v in pv) == -508.0 and max(v[1] for v in pv) == 4.0, (len(missing), missing[:3], min(v[0] for v in pv))
 for o in imported:  # checked; out of the render below (it would sit untextured on the terrain)
     bpy.data.objects.remove(o)
+# Centred on itself: the mesh data sits around its own origin, the object at the region's centre,
+# and the ground lands on the same vertices of the whole terrain.
+imported, _, centred_report = jenga_dunia_bridge.import_project(bpy.context, binary, project, "height", 0, False, "", 64.0, 1, caves=False, water=False, region=(512.0, 512.0, 1024.0, 1024.0), region_centred=True)
+centred = [o for o in imported if o.type == "MESH"]
+bpy.context.view_layer.update()  # matrix_world follows a location change only after an update
+cv = [tuple(round(c, 2) for c in centred[0].matrix_world @ v.co) for v in centred[0].data.vertices]
+local_x = [v.co.x for v in centred[0].data.vertices]
+assert centred_report["region_centre_m"] == [-252.0, 252.0], centred_report.get("region_centre_m")
+# Placed by the object's transform (f32 in Blender): the same ground to a millimetre.
+drift = max(max(abs(a - b) for a, b in zip(u, w)) for u, w in zip(sorted(cv), sorted(pv)))
+assert len(cv) == len(pv) and drift < 0.001 and abs(min(local_x) + max(local_x)) < 1e-3, (drift, min(local_x), max(local_x))
+for o in imported:
+    bpy.data.objects.remove(o)
 
 summary = {
     "region_vertices_on_terrain": len(pv),

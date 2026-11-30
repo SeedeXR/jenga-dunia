@@ -1846,6 +1846,9 @@ The mesh keeps the world's frame — every vertex where the whole-world mesh has
 reaches one sample into its east and north neighbours, so regions exported side by side
 meet with no offsets to apply. */
   "region_m"?: [number, number, number, number] | null;
+  /** Write a region centred on itself (its pivot at its centre, as a streamed tile wants)
+instead of in the world's frame; the report's `region_centre_m` says where it goes. */
+  "region_centred"?: boolean;
   /** A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
 left out of the mesh — cave and tunnel mouths, building footprints. */
   "holes"?: string | null;
@@ -1891,6 +1894,10 @@ quarter of the previous level's triangles. */
   /** The conservative collision / occluder mesh written beside this file
 (`<stem>_collision.<ext>`), when asked for. */
   "collision"?: unknown | null;
+  /** For a region export: the region's centre in the export frame (x east, z south, metres from
+the world's centre) — where the whole-world mesh has it. A region written centred on
+itself (`region_centred`) goes there; one in the world's frame is already there. */
+  "region_centre_m"?: [number, number] | null;
 };
 
 export type EngineProfile = "unity" | "unreal";

@@ -5249,6 +5249,43 @@ pub mod graph {
             let (whole, part) = (verts("w.obj", None), verts("p.obj", Some(region)));
             assert_eq!(part[0], whole[20 * 64 + 10]);
             assert_eq!(part[part.len() - 1], whole[40 * 64 + 30]);
+            // Centred on itself: the same vertices less the mesh's centre (cells 10..30 × 20..40,
+            // the shared border sample included), which the report gives.
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.export_mesh",
+                serde_json::json!({ "path": dir.path().join("c.obj"), "step": 1, "region_m": region, "region_centred": true, "collision": 2 }),
+            );
+            let res = r.result.expect("centred");
+            assert_eq!(res["region_centre_m"], serde_json::json!([-115.0, 15.0]));
+            assert_eq!(res["collision"]["region_centre_m"], res["region_centre_m"]);
+            let centred: Vec<[f32; 3]> = std::fs::read_to_string(dir.path().join("c.obj"))
+                .expect("obj")
+                .lines()
+                .filter_map(|l| l.strip_prefix("v "))
+                .map(|l| {
+                    let v: Vec<f32> = l
+                        .split_whitespace()
+                        .map(|c| c.parse().expect("f32"))
+                        .collect();
+                    [v[0], v[1], v[2]]
+                })
+                .collect();
+            assert_eq!(
+                centred[0],
+                [part[0][0] + 115.0, part[0][1], part[0][2] - 15.0]
+            );
+            assert_eq!(
+                call(
+                    &reg,
+                    &ctx,
+                    "terrain.export_mesh",
+                    serde_json::json!({ "path": dir.path().join("x.obj"), "region_centred": true })
+                )
+                .status,
+                Status::Error
+            );
             // The eastern neighbour starts on this region's last column: the seam is shared.
             let next = verts("n.obj", Some([300.0, 200.0, 500.0, 400.0]));
             assert_eq!(next[0], part[20]);
@@ -6531,6 +6568,10 @@ pub mod terrain {
         /// meet with no offsets to apply.
         #[serde(default)]
         pub region_m: Option<[f64; 4]>,
+        /// Write a region centred on itself (its pivot at its centre, as a streamed tile wants)
+        /// instead of in the world's frame; the report's `region_centre_m` says where it goes.
+        #[serde(default)]
+        pub region_centred: bool,
         /// A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
         /// left out of the mesh — cave and tunnel mouths, building footprints.
         #[serde(default)]
@@ -8067,7 +8108,13 @@ pub mod terrain {
                     }
                     None => None,
                 };
-                let report = ctx.with_layer(&p.layer, |full| {
+                if p.region_centred && region.is_none() {
+                    return Err(JdError::invalid("region_centred", "centres a `region_m` export on itself; the whole world is centred already"));
+                }
+                // Centred on itself on request; the report says where its centre goes either way.
+                let centre = offset;
+                let offset = if p.region_centred { [0.0, 0.0] } else { centre };
+                let mut report = ctx.with_layer(&p.layer, |full| {
                     let cut = region.map(|[x0, y0, w, h]| full.crop(x0, y0, w, h)).transpose()?;
                     let hf = cut.as_ref().unwrap_or(full);
                     let step = p.step.unwrap_or_else(|| jd_terrain::auto_step(hf.width(), hf.height(), p.max_vertices));
@@ -8090,6 +8137,11 @@ pub mod terrain {
                     }
                     Ok(report)
                 })?;
+                // Every file written carries it: the LODs and the collision mesh move with the region.
+                report.region_centre_m = region.map(|_| centre);
+                for r in report.lods.iter_mut().chain(report.collision.as_deref_mut()) {
+                    r.region_centre_m = report.region_centre_m;
+                }
                 ctx.with_project(|proj| crate::geo::write_attribution_txt(proj, path.parent().unwrap_or(proj.root())).map(|_| ()))?;
                 Ok((report, warnings))
             },

@@ -87,6 +87,11 @@
       "maxItems": 4,
       "default": null
     },
+    "region_centred": {
+      "description": "Write a region centred on itself (its pivot at its centre, as a streamed tile wants)\ninstead of in the world's frame; the report's `region_centre_m` says where it goes.",
+      "type": "boolean",
+      "default": false
+    },
     "holes": {
       "description": "A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are\nleft out of the mesh — cave and tunnel mouths, building footprints.",
       "type": [

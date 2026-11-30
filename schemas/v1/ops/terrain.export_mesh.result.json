@@ -102,6 +102,19 @@
           "type": "null"
         }
       ]
+    },
+    "region_centre_m": {
+      "description": "For a region export: the region's centre in the export frame (x east, z south, metres from\nthe world's centre) — where the whole-world mesh has it. A region written centred on\nitself (`region_centred`) goes there; one in the world's frame is already there.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "format": "double"
+      },
+      "minItems": 2,
+      "maxItems": 2
     }
   },
   "required": [

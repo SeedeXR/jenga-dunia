@@ -58,6 +58,11 @@ pub struct MeshExportReport {
     /// (`<stem>_collision.<ext>`), when asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision: Option<Box<MeshExportReport>>,
+    /// For a region export: the region's centre in the export frame (x east, z south, metres from
+    /// the world's centre) — where the whole-world mesh has it. A region written centred on
+    /// itself (`region_centred`) goes there; one in the world's frame is already there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_centre_m: Option<[f64; 2]>,
 }
 
 /// Every cell's lowest height within `r` cells in x and y (a square window, clamped at the edges).
@@ -1202,6 +1207,7 @@ pub fn export_glb_with_holes(
     }
     let bytes = write_glb(path, &json, &bin)?;
     Ok(MeshExportReport {
+        region_centre_m: None,
         lods: Vec::new(),
         collision: None,
         path: path.to_path_buf(),
@@ -1429,6 +1435,7 @@ fn report(
     extent_m: [f64; 2],
 ) -> JdResult<MeshExportReport> {
     Ok(MeshExportReport {
+        region_centre_m: None,
         lods: Vec::new(),
         collision: None,
         path: path.to_path_buf(),
@@ -1944,6 +1951,7 @@ pub fn write_glb_mesh_named(
     }
     let bytes = write_glb(path, &json, &bin)?;
     Ok(MeshExportReport {
+        region_centre_m: None,
         lods: Vec::new(),
         collision: None,
         path: path.to_path_buf(),

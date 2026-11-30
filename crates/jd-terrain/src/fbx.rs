@@ -574,6 +574,7 @@ pub fn export_fbx_mesh(
         None,
     )?;
     Ok(MeshExportReport {
+        region_centre_m: None,
         lods: Vec::new(),
         collision: None,
         path: path.to_path_buf(),
@@ -652,6 +653,7 @@ pub fn export_fbx_with_holes(
         png,
     )?;
     Ok(MeshExportReport {
+        region_centre_m: None,
         lods: Vec::new(),
         collision: None,
         path: path.to_path_buf(),

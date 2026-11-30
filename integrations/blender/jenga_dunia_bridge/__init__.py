@@ -53,12 +53,13 @@ def _adopt(objects, collection, prefix):
             obj.name = f"{prefix} {obj.name}"
 
 
-def import_project(context, binary, project, layer, step, texture, scatter_mask, spacing_m, seed, caves=True, water=True, region=None):
+def import_project(context, binary, project, layer, step, texture, scatter_mask, spacing_m, seed, caves=True, water=True, region=None, region_centred=False):
     """Export through `jd` and import into a new collection. Returns (terrain objects, instance count, mesh report).
 
     With `region` (u0, v0, u1, v1 metres from the south-west corner), only that rectangle of the
     terrain comes in, at full resolution, where it sits in the world — beside the caves, water and
-    instances, which keep the whole world.
+    instances, which keep the whole world. With `region_centred` its mesh is centred on itself and
+    the object moved to the region's centre: the pivot sits mid-region, the ground in the same place.
 
     With `caves`, every `jd.cave.system@1` node comes along: its walls and speleothems as a mesh in
     the terrain's frame, and the terrain exported with the `cave_holes` layer so it opens over the mouths.
@@ -80,6 +81,8 @@ def import_project(context, binary, project, layer, step, texture, scatter_mask,
         params["holes"] = "cave_holes"
     if region:
         params["region_m"] = [float(c) for c in region]
+        if region_centred:  # only when asked: an older `jd` refuses the unknown field
+            params["region_centred"] = True
     report = run_jd(binary, ["op", "terrain.export_mesh", "--project", project, "--params", json.dumps(params)])
 
     collection = bpy.data.collections.new(f"JD {name}")
@@ -88,6 +91,16 @@ def import_project(context, binary, project, layer, step, texture, scatter_mask,
     bpy.ops.import_scene.gltf(filepath=mesh_path)
     terrain = [o for o in bpy.data.objects if o not in before]
     _adopt(terrain, collection, f"JD {name}")
+    if region and region_centred:
+        # The export frame's x east, z south is Blender's x, −y (glTF +Y up → Blender +Z).
+        centre = report.get("region_centre_m")
+        if not centre:
+            raise RuntimeError("this jd did not report region_centre_m: update the jd CLI to place a centred region")
+        cx, cz = centre
+        for o in terrain:
+            if o.parent is None:
+                o.location.x += cx
+                o.location.y -= cz
 
     count = 0
     if scatter_mask:
@@ -143,6 +156,7 @@ class JD_OT_import_project(bpy.types.Operator, ImportHelper):
     spacing_m: FloatProperty(name="Spacing (m)", default=40.0, min=0.1)
     seed: IntProperty(name="Seed", default=1, min=0)
     region: FloatVectorProperty(name="Region (m)", size=4, default=(0.0, 0.0, 0.0, 0.0), description="u0, v0, u1, v1 from the world's south-west corner: import only that rectangle at full resolution, in place (all 0 = the whole world)")
+    region_centred: BoolProperty(name="Region pivot at centre", default=False, description="Centre the region's mesh on itself (its own pivot, as a streamed tile wants); the object is still placed where the region sits")
 
     def execute(self, context):
         addon = context.preferences.addons.get(__package__)
@@ -153,7 +167,9 @@ class JD_OT_import_project(bpy.types.Operator, ImportHelper):
         project = os.path.dirname(self.filepath) if os.path.isfile(self.filepath) else self.filepath
         try:
             region = tuple(self.region) if any(self.region) else None
-            terrain, count, report = import_project(context, binary, project, self.layer, self.step, self.texture, self.scatter_mask, self.spacing_m, self.seed, region=region)
+            if self.region_centred and not region:
+                self.report({"WARNING"}, "Region pivot at centre applies to a region: set Region (m); importing the whole world, centred already")
+            terrain, count, report = import_project(context, binary, project, self.layer, self.step, self.texture, self.scatter_mask, self.spacing_m, self.seed, region=region, region_centred=self.region_centred)
         except (RuntimeError, OSError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
