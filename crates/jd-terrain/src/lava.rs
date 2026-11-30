@@ -173,6 +173,9 @@ pub struct LavaResult {
     pub erupted_m3: f64,
     /// Lava frozen into ground, m³.
     pub frozen_m3: f64,
+    /// Input cells per side of the grid the flow ran on: 1 at full resolution; more when the full
+    /// grid could not reach `duration_s` within `max_steps` and a coarser one did.
+    pub coarsened: u32,
 }
 
 const NB: [(i64, i64); 8] = [
@@ -197,8 +200,153 @@ fn emissivity(t: f32) -> f32 {
     (0.976_716 + 4.088_81e-5 * t - 1.950_62e-7 * t * t).clamp(0.1, 1.0)
 }
 
-/// Run the lava flow over `h`.
+/// Run the lava flow over `h`. It runs at full resolution first, exactly as it always has; only
+/// when that cannot reach `duration_s` within `max_steps` (fine cells force short steps: a
+/// 12-hour default eruption needs cells of ~30 m) it runs again on a grid coarse enough to, and
+/// its lava thickness and glow come back to the full grid (bilinear), laid on the full terrain.
+/// The budget error stays for a flow that even a coarse grid (≥ 8 cells a side) cannot finish.
 pub fn lava_flow(
+    h: &Heightfield,
+    spacing_m: [f32; 2],
+    p: &LavaParams,
+    cancel: Option<&AtomicBool>,
+) -> JdResult<LavaResult> {
+    let done = |r: &LavaResult| r.simulated_s + 1e-3 >= p.duration_s as f64;
+    let first = lava_flow_once(h, spacing_m, p, cancel)?;
+    if done(&first) {
+        return Ok(first);
+    }
+    // Only how far it got is kept: the full grid's fields go before the coarse rounds.
+    let (first_s, mut steps) = (first.simulated_s, first.steps);
+    drop(first);
+    // A step is held by the vent (≤ 0.25 m a step: it grows with the cell's area) or by the flow
+    // (it grows about with the cell's size), so coarsen by √shortfall, at least ×2 — short of the
+    // mark, the next round coarsens again — never below 8 cells a side. ponytail: the last block
+    // of a side that f does not divide is padded (simulated as a whole cell), as the glacier's.
+    let coarsest = (h.width().min(h.height()) / 8).max(1);
+    let (mut f, mut reached, mut best) = (1u32, first_s, first_s);
+    for _ in 0..6 {
+        let short = (f64::from(p.duration_s) / reached.max(1.0)).max(4.0);
+        let next = f
+            .saturating_mul((short.sqrt().ceil() as u32).clamp(2, 16))
+            .min(coarsest);
+        if next <= f {
+            break;
+        }
+        f = next;
+        let (cw, ch) = (h.width().div_ceil(f), h.height().div_ceil(f));
+        let coarse = block_mean(h, f, cw, ch)?;
+        let sp = [spacing_m[0] * f as f32, spacing_m[1] * f as f32];
+        let r = lava_flow_once(&coarse, sp, p, cancel)?;
+        steps = steps.saturating_add(r.steps);
+        if done(&r) {
+            return refine(h, f, LavaResult { steps, ..r });
+        }
+        (reached, best) = (r.simulated_s, best.max(r.simulated_s));
+    }
+    if f == 1 {
+        // Too small a grid to coarsen: the error as it always was.
+        return Err(JdError::invalid("max_steps", format!("the step budget ran out after {first_s:.0} of {:.0} simulated seconds", p.duration_s))
+            .why("Each step may move at most a quarter of a cell's lava and a vent may add at most a quarter of a cell's area in metres, so runny lava on fine cells, or a high effusion rate on small cells, needs very short steps.")
+            .next("Raise `max_steps`, shorten `duration_s`, raise `viscosity_pa_s` or lower the vent rate, or evaluate at a coarser preview level."));
+    }
+    Err(JdError::invalid("max_steps", format!("the step budget ran out after {best:.0} of {:.0} simulated seconds, even on a grid {f}× coarser", p.duration_s))
+        .why("Each step may move at most a quarter of a cell's lava and a vent may add at most a quarter of a cell's area in metres, so runny lava, or a high effusion rate, needs very short steps; the coarsest grid tried (8 cells a side at least) could not finish either.")
+        .next("Raise `max_steps`, shorten `duration_s`, raise `viscosity_pa_s` or lower the vent rate."))
+}
+
+/// `h` averaged over `f` × `f` blocks into `cw` × `ch` cells (the last blocks take the samples
+/// that exist).
+fn block_mean(h: &Heightfield, f: u32, cw: u32, ch: u32) -> JdResult<Heightfield> {
+    let mut c = Heightfield::new(cw, ch, h.tile_size(), h.halo())?;
+    c.fill_with(|cx, cy| {
+        let (x1, y1) = (
+            ((cx + 1) * f).min(h.width()),
+            ((cy + 1) * f).min(h.height()),
+        );
+        let (mut sum, mut n) = (0.0f64, 0u32);
+        for y in cy * f..y1 {
+            for x in cx * f..x1 {
+                sum += f64::from(h.get(x, y));
+                n += 1;
+            }
+        }
+        (sum / f64::from(n.max(1))) as f32
+    });
+    Ok(c)
+}
+
+/// A coarse run back on `h`'s grid. The coarse lava *surface* (its ground + lava) comes back
+/// bilinear about the coarse cells' centres and the lava fills the full-resolution terrain up to it
+/// — deeper in a gully, none on a ridge standing above it — only where the coarse run had lava;
+/// the glow follows, zero where no lava is left.
+fn refine(h: &Heightfield, f: u32, r: LavaResult) -> JdResult<LavaResult> {
+    let (cw, ch) = (r.lava.width(), r.lava.height());
+    let up = |c: &Heightfield| -> JdResult<Heightfield> {
+        let mut o = Heightfield::new(h.width(), h.height(), h.tile_size(), h.halo())?;
+        o.fill_with(|x, y| {
+            let u = ((x as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (cw - 1) as f32);
+            let v = ((y as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (ch - 1) as f32);
+            let (x0, y0) = (u.floor() as u32, v.floor() as u32);
+            let (x1, y1) = ((x0 + 1).min(cw - 1), (y0 + 1).min(ch - 1));
+            let (fx, fy) = (u - x0 as f32, v - y0 as f32);
+            let row = |yy| c.get(x0, yy) + (c.get(x1, yy) - c.get(x0, yy)) * fx;
+            row(y0) + (row(y1) - row(y0)) * fy
+        });
+        Ok(o)
+    };
+    let (surface, reach, glow) = (up(&r.out)?, up(&r.lava)?, up(&r.heat)?);
+    let mut filled = h.clone();
+    filled.fill_with(|x, y| {
+        if reach.get(x, y) > 0.01 {
+            (surface.get(x, y) - h.get(x, y)).max(0.0)
+        } else {
+            0.0
+        }
+    });
+    // Filling up to the surface leaves out the ground standing above it but keeps the hollows
+    // below, so it holds more than the coarse run did (+36 % measured on hills): scaled back to
+    // the coarse run's volume, its shape kept — lava neither made nor lost.
+    let coarse_v = r.lava.to_vec().iter().map(|t| f64::from(*t)).sum::<f64>() * f64::from(f * f);
+    let fine_v = filled.to_vec().iter().map(|t| f64::from(*t)).sum::<f64>();
+    // A scale far from 1 means the fill caught too little of the flow (a thin sheet over ground
+    // the interpolated surface misses): then the coarse thickness itself, sampled bilinear —
+    // never spikes, never lava lost.
+    let k = if fine_v > 0.0 {
+        coarse_v / fine_v
+    } else {
+        f64::INFINITY
+    };
+    let lava = if (0.5..=2.0).contains(&k) {
+        let mut l = filled.clone();
+        l.fill_with(|x, y| filled.get(x, y) * k as f32);
+        l
+    } else {
+        reach.clone()
+    };
+    // Glow only where the coarse cell under it was still molten (frozen crust stays dark).
+    let mut heat = glow.clone();
+    heat.fill_with(|x, y| {
+        let (cx, cy) = ((x / f).min(cw - 1), (y / f).min(ch - 1));
+        if lava.get(x, y) > 0.0 && r.heat.get(cx, cy) > 0.0 {
+            glow.get(x, y)
+        } else {
+            0.0
+        }
+    });
+    let mut out = h.clone();
+    out.fill_with(|x, y| h.get(x, y) + lava.get(x, y));
+    Ok(LavaResult {
+        out,
+        lava,
+        heat,
+        coarsened: f,
+        ..r
+    })
+}
+
+/// One run on `h`'s own grid; `simulated_s` falls short of `duration_s` when `max_steps` ran out.
+fn lava_flow_once(
     h: &Heightfield,
     spacing_m: [f32; 2],
     p: &LavaParams,
@@ -467,11 +615,6 @@ pub fn lava_flow(
         t += dt as f64;
         steps += 1;
     }
-    if t + 1e-3 < p.duration_s as f64 {
-        return Err(JdError::invalid("max_steps", format!("the step budget ran out after {t:.0} of {:.0} simulated seconds", p.duration_s))
-            .why("Each step may move at most a quarter of a cell's lava and a vent may add at most a quarter of a cell's area in metres, so runny lava on fine cells, or a high effusion rate on small cells, needs very short steps.")
-            .next("Raise `max_steps`, shorten `duration_s`, raise `viscosity_pa_s` or lower the vent rate, or evaluate at a coarser preview level."));
-    }
     let mk = |f: &(dyn Fn(usize) -> f32 + Sync)| -> JdResult<Heightfield> {
         let mut o = Heightfield::new(h.width(), h.height(), h.tile_size(), h.halo())?;
         o.fill_with(|x, y| f(y as usize * wu + x as usize));
@@ -491,6 +634,7 @@ pub fn lava_flow(
         simulated_s: t,
         erupted_m3: erupted,
         frozen_m3: frozen,
+        coarsened: 1,
     })
 }
 
@@ -629,6 +773,107 @@ mod tests {
                 None
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_run_that_finishes_is_untouched_and_one_that_cannot_runs_coarser() {
+        let h = slope();
+        // Finishes at full resolution: exactly the single run, bit for bit (no regression).
+        let short = LavaParams {
+            eruption_s: 600.0,
+            duration_s: 600.0,
+            ..LavaParams::default()
+        };
+        let (a, b) = (
+            lava_flow(&h, [10.0, 10.0], &short, None).expect("lava"),
+            lava_flow_once(&h, [10.0, 10.0], &short, None).expect("once"),
+        );
+        assert_eq!(a.coarsened, 1);
+        assert_eq!(
+            (a.out.to_vec(), a.lava.to_vec(), a.heat.to_vec(), a.steps),
+            (b.out.to_vec(), b.lava.to_vec(), b.heat.to_vec(), b.steps)
+        );
+        // Fine cells for the budget (2 m cells, the vent's 0.25 m a step holds dt at 0.05 s): the
+        // full grid stops at 150 of 3 600 s — the 12-hour default on a desktop world fails alike.
+        // It now runs on a coarser grid and comes back on this one, laid on the full terrain.
+        let mut cone = Heightfield::new(64, 64, 64, 0).expect("hf");
+        // A cone corrugated east–west every 4 cells (8 m): ridges and troughs finer than a coarse cell.
+        cone.fill_with(|x, y| {
+            60.0 - (x as f32 - 32.0).hypot(y as f32 - 32.0) * 0.2
+                + if x % 4 < 2 { 1.5 } else { 0.0 }
+        });
+        let p = LavaParams {
+            max_steps: 3000,
+            duration_s: 3600.0,
+            eruption_s: 3600.0,
+            ..LavaParams::default()
+        };
+        let once = lava_flow_once(&cone, [2.0, 2.0], &p, None).expect("once");
+        assert!(
+            once.simulated_s < 3600.0,
+            "the full grid alone cannot finish ({} s)",
+            once.simulated_s
+        );
+        let r = lava_flow(&cone, [2.0, 2.0], &p, None).expect("coarsened");
+        assert!(
+            r.coarsened > 1 && r.simulated_s + 1e-3 >= 3600.0,
+            "{} × at {} s",
+            r.coarsened,
+            r.simulated_s
+        );
+        assert_eq!((r.lava.width(), r.lava.height()), (64, 64));
+        assert!(r.lava.get(32, 32) > 0.0, "lava at the summit vent");
+        assert!(
+            (0..64u32)
+                .all(|x| (r.out.get(x, 36) - cone.get(x, 36) - r.lava.get(x, 36)).abs() < 1e-3)
+        );
+        // On the fine ground: the troughs hold more lava than the ridges beside them (the coarse run
+        // saw one averaged block), and the volume is the coarse run's (the padded edge blocks aside).
+        let (crest, trough) =
+            (0..64u32)
+                .filter(|x| r.lava.get(*x, 32) > 0.0)
+                .fold((0.0, 0.0), |(c, t), x| {
+                    if x % 4 < 2 {
+                        (c + r.lava.get(x, 32), t)
+                    } else {
+                        (c, t + r.lava.get(x, 32))
+                    }
+                });
+        assert!(trough > crest, "trough {trough} m vs crest {crest} m");
+        let f = r.coarsened;
+        let coarse = lava_flow_once(
+            &block_mean(&cone, f, 64u32.div_ceil(f), 64u32.div_ceil(f)).expect("coarse"),
+            [2.0 * f as f32, 2.0 * f as f32],
+            &p,
+            None,
+        )
+        .expect("coarse run");
+        let fine_v: f64 = r.lava.to_vec().iter().map(|t| f64::from(*t) * 4.0).sum();
+        let coarse_v: f64 = coarse
+            .lava
+            .to_vec()
+            .iter()
+            .map(|t| f64::from(*t) * f64::from(4 * f * f))
+            .sum();
+        assert!(
+            (fine_v / coarse_v - 1.0).abs() < 0.02,
+            "fine {fine_v:.0} m³ vs coarse {coarse_v:.0} m³"
+        );
+        // A budget no grid can meet keeps the error.
+        let tiny = LavaParams { max_steps: 1, ..p };
+        let err = lava_flow(&cone, [2.0, 2.0], &tiny, None).expect_err("one step");
+        assert!(
+            err.message.contains("step budget ran out") && err.message.contains("coarser"),
+            "{err:?}"
+        );
+        // A grid too small to coarsen (under 16 cells a side) keeps the error as it always was.
+        let mut small = Heightfield::new(12, 12, 64, 0).expect("hf");
+        small.fill_with(|x, y| 10.0 - (x as f32 - 6.0).hypot(y as f32 - 6.0));
+        let err = lava_flow(&small, [2.0, 2.0], &tiny, None).expect_err("one step");
+        assert!(
+            err.message.contains("step budget ran out") && !err.message.contains("coarser"),
+            "{err:?}"
         );
     }
 

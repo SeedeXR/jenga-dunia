@@ -5096,7 +5096,7 @@
   },
   {
     "kind": "jd.volcanic.lava@1",
-    "description": "Lava flows (MAGFLOW / GPUFLOW cellular automaton): `vents` (layer metres, m³/s; empty = one summit vent) effuse for `eruption_s`; the lava spreads as a Bingham fluid whose viscosity and yield strength rise as it cools by radiation, and freezes into new ground below `solid_temp_k`; `duration_s` of simulated time (keyable on the timeline). Outputs the terrain with the lava on it, the `lava` thickness in metres and a 0..1 `heat` glow of the still-molten lava for emissive materials",
+    "description": "Lava flows (MAGFLOW / GPUFLOW cellular automaton): `vents` (layer metres, m³/s; empty = one summit vent) effuse for `eruption_s`; the lava spreads as a Bingham fluid whose viscosity and yield strength rise as it cools by radiation, and freezes into new ground below `solid_temp_k`; `duration_s` of simulated time (keyable on the timeline; when the full grid cannot reach it within `max_steps`, a coarser grid runs it and the lava comes back on the full one). Outputs the terrain with the lava on it, the `lava` thickness in metres and a 0..1 `heat` glow of the still-molten lava for emissive materials",
     "inputs": [
       {
         "name": "in",

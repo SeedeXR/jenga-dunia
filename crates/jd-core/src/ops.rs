@@ -5133,8 +5133,8 @@ pub mod graph {
         fn every_node_kind_can_be_added_bare_and_every_chain_node_evaluates() {
             // The desktop's Add and the stack's + send a kind and no params: every kind must be
             // added that way, and every chain node (in → out) spliced bare must evaluate — save
-            // the file-based stamp, which says what it needs. 100 m cells: lava's 12-hour default
-            // eruption runs out of steps on fine cells (it says so: shorten duration_s).
+            // the file-based stamp, which says what it needs. 100 m cells here; the lava's fallback
+            // on fine cells is checked on its own 10 m world below.
             use crate::envelope::Status;
             let reg = Registry::with_builtins();
             let dir = tempfile::tempdir().expect("tmp");
@@ -5231,6 +5231,39 @@ pub mod graph {
                     "{kind}"
                 );
             }
+            // Bare lava on 10 m cells: its 12-hour default eruption cannot finish on this grid
+            // (it used to fail with "step budget ran out"); it runs coarser and evaluates.
+            let fine = jd_types::WorldSettings {
+                resolution_px: [64, 64],
+                extent_m: [640.0, 640.0],
+                tile_size: 64,
+                halo: 8,
+                ..Default::default()
+            };
+            let made = call(
+                &reg,
+                &ctx,
+                "project.create",
+                serde_json::json!({ "path": dir.path().join("l.jdproj"), "name": "L", "world": fine }),
+            );
+            assert_eq!(made.status, Status::Ok, "{:?}", made.error);
+            assert_eq!(
+                call(
+                    &reg,
+                    &ctx,
+                    "graph.splice",
+                    serde_json::json!({ "layer": "height", "kind": "jd.volcanic.lava@1" })
+                )
+                .status,
+                Status::Ok
+            );
+            let e = call(&reg, &ctx, "graph.evaluate", serde_json::json!({}));
+            assert_eq!(
+                e.status,
+                Status::Ok,
+                "bare lava on 10 m cells: {:?}",
+                e.error
+            );
         }
 
         #[test]

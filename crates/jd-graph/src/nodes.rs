@@ -1791,12 +1791,16 @@ pub fn register_all(r: &mut Registry) {
     ).with_memory(40.0));
     r.register(NodeDef::new::<jd_terrain::LavaParams, _>(
         "jd.volcanic.lava@1",
-        "Lava flows (MAGFLOW / GPUFLOW cellular automaton): `vents` (layer metres, m³/s; empty = one summit vent) effuse for `eruption_s`; the lava spreads as a Bingham fluid whose viscosity and yield strength rise as it cools by radiation, and freezes into new ground below `solid_temp_k`; `duration_s` of simulated time (keyable on the timeline). Outputs the terrain with the lava on it, the `lava` thickness in metres and a 0..1 `heat` glow of the still-molten lava for emissive materials",
+        "Lava flows (MAGFLOW / GPUFLOW cellular automaton): `vents` (layer metres, m³/s; empty = one summit vent) effuse for `eruption_s`; the lava spreads as a Bingham fluid whose viscosity and yield strength rise as it cools by radiation, and freezes into new ground below `solid_temp_k`; `duration_s` of simulated time (keyable on the timeline; when the full grid cannot reach it within `max_steps`, a coarser grid runs it and the lava comes back on the full one). Outputs the terrain with the lava on it, the `lava` thickness in metres and a 0..1 `heat` glow of the still-molten lava for emissive materials",
         vec![port("in", PortType::Heightfield, true)],
         vec![port("out", PortType::Heightfield, false), port("lava", PortType::Heightfield, false), port("heat", PortType::Heightfield, false)],
         |ctx, p, i| {
             let lp: jd_terrain::LavaParams = params(p)?;
             let r = jd_terrain::lava_flow(field(i, "in")?, spacing_m(ctx), &lp, Some(&ctx.cancel))?;
+            if r.coarsened > 1 {
+                let cell = spacing_m(ctx)[0] * r.coarsened as f32;
+                tracing::warn!(coarsened = r.coarsened, cell_m = cell, "lava: the full grid could not reach duration_s within max_steps; simulated on {cell:.0} m cells ({}× coarser) and laid back on the full terrain", r.coarsened);
+            }
             Ok(BTreeMap::from([
                 ("out".to_owned(), Value::field(r.out)),
                 ("lava".to_owned(), Value::field(r.lava)),
