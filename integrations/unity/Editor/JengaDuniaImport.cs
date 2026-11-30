@@ -29,7 +29,7 @@ namespace JengaDunia
         [Serializable] class WaterDoc { public float[] probe; public string[] layers; }
         [Serializable] class Report
         {
-            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
+            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m; public int[] water_flow_px; public float[] water_flow_at_probe;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
         }
 
@@ -502,6 +502,43 @@ namespace JengaDunia
                             foreach (var v in mf.sharedMesh.vertices) best = Math.Min(best, (mf.transform.TransformPoint(v) - p).sqrMagnitude);
                         report.water_probe_dist_m = Mathf.Sqrt(best);
                         if (report.water_probe_dist_m > 0.5f) throw new Exception($"the water's probe point is {report.water_probe_dist_m:F2} m from the placed water mesh: the placement is wrong");
+                    }
+                    // The flow map: linear data (direction and speed, not colour), uncompressed so the
+                    // 0.5 midpoint survives, clamped at the water's edges.
+                    var flowSrc = Path.Combine(dir, "water_flow.png");
+                    if (File.Exists(flowSrc))
+                    {
+                        const string flowDst = "Assets/JengaDunia/water_flow.png";
+                        File.Copy(flowSrc, flowDst, true);
+                        AssetDatabase.ImportAsset(flowDst, ImportAssetOptions.ForceSynchronousImport);
+                        var ti = (TextureImporter)AssetImporter.GetAtPath(flowDst);
+                        ti.sRGBTexture = false;
+                        ti.textureCompression = TextureImporterCompression.Uncompressed;
+                        ti.wrapMode = TextureWrapMode.Clamp;
+                        ti.isReadable = true;
+                        ti.SaveAndReimport();
+                        var flowTex = AssetDatabase.LoadAssetAtPath<Texture2D>(flowDst) ?? throw new Exception("no texture from water_flow.png");
+                        report.water_flow_px = new[] { flowTex.width, flowTex.height };
+                        // Orientation: at the water vertex nearest the deepest point, the map must say
+                        // water (A) and near full depth (B), read through the mesh's own UVs.
+                        if (doc.probe != null && doc.probe.Length == 3)
+                        {
+                            var p = new Vector3(doc.probe[0], doc.probe[2], doc.probe[1]);
+                            var (bestD, bestUv) = (float.MaxValue, Vector2.zero);
+                            foreach (var mf in water.GetComponentsInChildren<MeshFilter>())
+                            {
+                                var verts = mf.sharedMesh.vertices; var uvs = mf.sharedMesh.uv;
+                                for (var k = 0; k < verts.Length && k < uvs.Length; k++)
+                                {
+                                    var d = (mf.transform.TransformPoint(verts[k]) - p).sqrMagnitude;
+                                    if (d < bestD) (bestD, bestUv) = (d, uvs[k]);
+                                }
+                            }
+                            // The texel the vertex stands on (UVs run corner to corner: u · (w − 1)).
+                            var c = flowTex.GetPixel(Mathf.RoundToInt(bestUv.x * (flowTex.width - 1)), Mathf.RoundToInt(bestUv.y * (flowTex.height - 1)));
+                            report.water_flow_at_probe = new[] { c.r, c.g, c.b, c.a };
+                            if (c.a < 0.5f || c.b < 0.5f) throw new Exception($"water_flow.png read through the water mesh's UVs says dry/shallow at the deepest water (A {c.a:F2}, B {c.b:F2}): the map is flipped");
+                        }
                     }
                 }
                 if (caveRoots.Count > 0 || water != null) UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");

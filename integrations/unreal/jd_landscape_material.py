@@ -42,6 +42,11 @@ def _import(path, dest, name, kind):
     elif kind == "masks":
         tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
         tex.set_editor_property("srgb", False)
+    elif kind == "flow":  # a water flow map: vectors, so linear and uncompressed, clamped
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+        tex.set_editor_property("srgb", False)
+        tex.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
+        tex.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
     # Saved with its settings: an unsaved texture is gone in the next session and the material,
     # saved, would reference nothing (found by compiling it in a fresh session).
     unreal.EditorAssetLibrary.save_loaded_asset(tex, only_if_is_dirty=False)

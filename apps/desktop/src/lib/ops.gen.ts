@@ -1910,6 +1910,10 @@ export type TerrainExportProfileRequest = {
   "range_m"?: [number, number] | null;
   /** Cut the export into `tiles × tiles` engine folders (`tile_<x>_<y>/`) sharing one height range, with a `tiles.json` manifest; the resolution must divide (2..=16). */
   "tiles"?: number | null;
+  /** With `tiles`: neighbouring tiles share their border row (the world resampled to
+tiles × tw + 1 samples, so each tile has tw + 1 — 2ⁿ+1 for Unity — and the seams meet).
+Default true; false gives plain cuts that the engine must weld. */
+  "shared_edges"?: boolean;
   /** The material stack to translate: masked layers become weightmaps, `materials.json` carries the look, and the report's `loss` lists what the engine cannot take. */
   "materials"?: MaterialSpec[];
   /** A 0..1 layer whose cells ≥ 0.5 are holes, written as `holes.png` (Unity's holes texture via the import script, Unreal's Visibility layer). */

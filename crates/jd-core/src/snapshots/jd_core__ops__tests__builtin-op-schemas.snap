@@ -14793,6 +14793,11 @@ expression: list
           "minimum": 0,
           "default": null
         },
+        "shared_edges": {
+          "description": "With `tiles`: neighbouring tiles share their border row (the world resampled to\ntiles × tw + 1 samples, so each tile has tw + 1 — 2ⁿ+1 for Unity — and the seams meet).\nDefault true; false gives plain cuts that the engine must weld.",
+          "type": "boolean",
+          "default": true
+        },
         "materials": {
           "description": "The material stack to translate: masked layers become weightmaps, `materials.json` carries the look, and the report's `loss` lists what the engine cannot take.",
           "type": "array",

@@ -50,6 +50,117 @@ impl FallSheet {
     }
 }
 
+/// Manning's n for a clean, winding natural stream — the "normal" value of Chow (1959),
+/// *Open-Channel Hydraulics*, Appendix (minimum 0.033, normal 0.040, maximum 0.045).
+pub const MANNING_N: f32 = 0.040;
+
+/// A water flow map: the water's direction and speed per texel, for a shader that scrolls a
+/// river's normals or foam along it (Unreal and Unity water materials, Blender's mix of offset
+/// textures).
+#[derive(Debug, Clone)]
+pub struct FlowMap {
+    /// RGBA texels at the field's size, row 0 = south: R, G = east, north velocity as
+    /// 0.5 + 0.5 · v / `max_speed_mps` (still water 128, 128), B = depth / `max_depth_m`, A = 255
+    /// on water and 0 off it. [`FlowMap::png`] lays the rows out for the mesh format.
+    pub rgba: Vec<u8>,
+    /// Width and height, texels.
+    pub size: [u32; 2],
+    /// The speed R and G are scaled by, m/s.
+    pub max_speed_mps: f32,
+    /// The depth B is scaled by, m.
+    pub max_depth_m: f32,
+}
+
+/// The flow of standing water (`depth` over `ground`): downhill along the water surface, at
+/// Manning's speed v = d^(2/3) · √S / n for depth d and surface slope S (n = [`MANNING_N`]; S at
+/// most 0.1) — a river runs fast where deep and steep, a lake lies still. `None` without water.
+pub fn flow_map(
+    ground: &Heightfield,
+    depth: &Heightfield,
+    spacing_m: [f32; 2],
+) -> JdResult<Option<FlowMap>> {
+    if (ground.width(), ground.height()) != (depth.width(), depth.height()) {
+        return Err(JdError::invalid("depth", "must match the terrain's size"));
+    }
+    let (w, h) = (ground.width() as i64, ground.height() as i64);
+    let wet = |x: i64, y: i64| {
+        (0..w).contains(&x) && (0..h).contains(&y) && depth.get(x as u32, y as u32) >= WET_M
+    };
+    let surf = |x: i64, y: i64| ground.get(x as u32, y as u32) + depth.get(x as u32, y as u32);
+    // Per wet texel: velocity (east, north) and depth.
+    let mut vel = vec![[0.0f32; 2]; (w * h) as usize];
+    let (mut vmax, mut dmax) = (0.0f32, 0.0f32);
+    for y in 0..h {
+        for x in 0..w {
+            if !wet(x, y) {
+                continue;
+            }
+            // Central differences over wet neighbours, one-sided at the water's edge.
+            let grad = |dx: i64, dy: i64, sp: f32| {
+                let (a, b) = (wet(x - dx, y - dy), wet(x + dx, y + dy));
+                let hi = if b { surf(x + dx, y + dy) } else { surf(x, y) };
+                let lo = if a { surf(x - dx, y - dy) } else { surf(x, y) };
+                let span = (i32::from(a) + i32::from(b)) as f32 * sp;
+                if span > 0.0 { (hi - lo) / span } else { 0.0 }
+            };
+            let (gx, gy) = (grad(1, 0, spacing_m[0]), grad(0, 1, spacing_m[1]));
+            let s = gx.hypot(gy);
+            let d = depth.get(x as u32, y as u32);
+            dmax = dmax.max(d);
+            if s > 0.0 {
+                // Slopes past 10 % (cascades, the lip of a fall) are not Manning's regime; capped
+                // there so a waterfall — exported as its own sheet — does not set the scale.
+                let v = d.powf(2.0 / 3.0) * s.min(0.1).sqrt() / MANNING_N;
+                vel[(y * w + x) as usize] = [-gx / s * v, -gy / s * v];
+                vmax = vmax.max(v);
+            }
+        }
+    }
+    if dmax == 0.0 {
+        return Ok(None);
+    }
+    let vs = vmax.max(1e-3);
+    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let [ve, vn] = vel[(y * w + x) as usize];
+            let on = wet(x, y);
+            rgba.extend_from_slice(&[
+                byte(0.5 + 0.5 * ve / vs),
+                byte(0.5 + 0.5 * vn / vs),
+                if on {
+                    byte(depth.get(x as u32, y as u32) / dmax)
+                } else {
+                    0
+                },
+                if on { 255 } else { 0 },
+            ]);
+        }
+    }
+    Ok(Some(FlowMap {
+        rgba,
+        size: [w as u32, h as u32],
+        max_speed_mps: vmax,
+        max_depth_m: dmax,
+    }))
+}
+
+impl FlowMap {
+    /// PNG bytes whose rows match the water mesh's UVs in that file format: south first for
+    /// glTF (UV origin at the image's first row), north first for FBX as Unity reads it (its
+    /// image's first row is V = 1 — measured: south-first read dry at the deepest water).
+    pub fn png(&self, north_first: bool) -> JdResult<Vec<u8>> {
+        let row = self.size[0] as usize * 4;
+        let rows: Vec<u8> = if north_first {
+            self.rgba.chunks(row).rev().flatten().copied().collect()
+        } else {
+            self.rgba.clone()
+        };
+        crate::detail::encode(&rows, self.size, image::ExtendedColorType::Rgba8)
+    }
+}
+
 /// The surface of standing water: `ground` lifted by `depth` (both on the same grid), keeping
 /// the triangles that touch a wet cell (≥ [`WET_M`]); their dry corners stay on the ground, so
 /// the water meets its banks. UVs span the world (0..1, v = 0 on the south edge). `None` when
@@ -150,6 +261,45 @@ pub fn fall_sheets(falls: &[FallSheet], extent_m: [f32; 2]) -> GridMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_river_flows_downhill_at_mannings_speed_and_a_lake_lies_still() {
+        // A channel 1 m deep falling 1 m in 100 m eastwards (S = 0.01) on the west half; a flat
+        // lake 2 m deep on the east half, a dry bank between them and along the north edge.
+        let (mut ground, mut depth) = (
+            Heightfield::new(40, 10, 64, 0).expect("hf"),
+            Heightfield::new(40, 10, 64, 0).expect("hf"),
+        );
+        ground.fill_with(|x, _| if x < 20 { 10.0 - 0.1 * x as f32 } else { 0.0 });
+        depth.fill_with(|x, y| match (x, y) {
+            (_, 9) | (20, _) => 0.0, // dry: the north edge, and a bank between river and lake
+            (0..=19, _) => 1.0,
+            _ => 2.0,
+        });
+        let f = flow_map(&ground, &depth, [10.0, 10.0])
+            .expect("flow")
+            .expect("water");
+        // v = 1^(2/3) · √0.01 / 0.04 = 2.5 m/s.
+        assert!((f.max_speed_mps - 2.5).abs() < 1e-3, "{}", f.max_speed_mps);
+        let img = image::load_from_memory(&f.png(false).expect("png"))
+            .expect("png")
+            .to_rgba8();
+        let px = |x, y| img.get_pixel(x, y).0;
+        assert_eq!(
+            px(10, 4),
+            [255, 128, 128, 255],
+            "full speed east, half depth"
+        );
+        assert_eq!(px(30, 4), [128, 128, 255, 255], "the lake: still, deepest");
+        assert_eq!(px(10, 9)[3], 0, "dry");
+        let mut none = depth.clone();
+        none.fill_with(|_, _| 0.0);
+        assert!(
+            flow_map(&ground, &none, [10.0, 10.0])
+                .expect("dry")
+                .is_none()
+        );
+    }
 
     #[test]
     fn the_surface_lifts_wet_cells_by_their_depth_and_meets_the_banks() {

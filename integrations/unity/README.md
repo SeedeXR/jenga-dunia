@@ -47,3 +47,6 @@ A profile exported with `caves: true` carries `cave_<n>.fbx` and `caves.json`. `
 ## Water
 
 A profile exported with `water: true` carries `water.fbx` and `water.json`: the water surfaces of every published `lakes` / `*_water` depth layer (rivers, wetlands, plunge pools) standing on the terrain, plus each waterfall's two-sided sheet, as one mesh in the same frame as the caves. `JengaDunia.Import.Run` places it the same way (rotation Y = 180°, the terrain's centre), without a collider, and checks that the probe point in `water.json` (the deepest water's surface) lies on the placed mesh (`water_probe_dist_m`; 0.0 m on the terraced-rivers test scene, 29 578 triangles with 15 falls). Give it a transparent water material, two-sided for the falls; `weight_rivers.png`, `weight_falls.png`, `weight_marsh.png` and `weight_swamp.png` paint the banks when those masks are exported.
+
+
+The flow map `water_flow.png` (water direction and Manning speed in R, G around 0.5, depth in B, water in A; layout and scale in `water.json` → `flow_map`) is imported to `Assets/JengaDunia/water_flow.png` as linear, uncompressed, clamped data for a water shader to read with the water mesh's UVs (its rows are written north first for Unity's FBX); checked headlessly: 512², and the texel under the water vertex nearest the deepest point reads wet and at full depth.

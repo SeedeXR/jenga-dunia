@@ -54,3 +54,6 @@ A profile exported with `caves: true` carries `cave_<n>.glb` and `caves.json`. T
 ## Water
 
 A profile exported with `water: true` carries `water.glb` and `water.json`: the water surfaces of every published `lakes` / `*_water` depth layer standing on the terrain, plus each waterfall's two-sided sheet, in the caves' frame. The headless check imports it through Interchange like the caves (0 m bound error on each axis on the terraced-rivers test scene). Place it as a cave — the Landscape's location + (extent_x × 50, extent_y × 50, 0) cm, unrotated — and give it a translucent water material (two-sided for the falls).
+
+
+The flow map `water_flow.png` (water direction and Manning speed in R, G around 0.5, depth in B, water in A; layout and scale in `water.json` → `flow_map`) is data, not colour: import it with sRGB off and `TC_VectorDisplacementmap` compression (the check does: 512², linear) and sample it in the water material with the water mesh's UVs.

@@ -1436,6 +1436,8 @@ pub mod graph {
         pub probe: Option<[f32; 3]>,
         /// The world's extent, metres.
         pub extent: [f64; 2],
+        /// The water's flow map (direction, Manning speed, depth), beside the mesh.
+        pub flow: Option<jd_terrain::FlowMap>,
     }
 
     impl Water {
@@ -1450,6 +1452,10 @@ pub mod graph {
                 "meshes": meshes,
                 "falls": self.falls,
                 "probe": self.probe,
+                "flow_map": self.flow.as_ref().filter(|_| file.is_some()).map(|f| serde_json::json!({
+                    "file": "water_flow.png", "max_speed_mps": f.max_speed_mps, "max_depth_m": f.max_depth_m, "manning_n": jd_terrain::MANNING_N,
+                    "encoding": "RGBA sampled with the water mesh's UVs (rows laid out for its format: south first in the glTF, north first in the FBX): R, G = east, north velocity as 0.5 + 0.5 · v / max_speed_mps; B = depth / max_depth_m; A = 255 on water (linear, not sRGB)",
+                })),
             })
         }
     }
@@ -1532,6 +1538,7 @@ pub mod graph {
                 ground.get(x, y) + depth.get(x, y),
             ]
         });
+        let flow = jd_terrain::flow_map(&ground, &depth, [sx, sy])?;
         Ok(Some(Water {
             mesh,
             layers,
@@ -1539,6 +1546,7 @@ pub mod graph {
             falls,
             probe,
             extent,
+            flow,
         }))
     }
 
@@ -5420,7 +5428,7 @@ pub mod graph {
                 );
                 let files: Vec<String> =
                     serde_json::from_value(report["files"].clone()).expect("files");
-                for f in [file, "water.json"] {
+                for f in [file, "water.json", "water_flow.png"] {
                     assert!(files.iter().any(|x| x == f), "{profile}: {f} in {files:?}");
                 }
                 let out = dir.path().join("w.jdproj/exports").join(profile);
@@ -5433,6 +5441,17 @@ pub mod graph {
                     serde_json::from_slice(&std::fs::read(out.join("water.json")).expect("json"))
                         .expect("parse");
                 assert_eq!(doc["meshes"][0]["file"], file);
+                // The flow map: named, scaled, a texel per sample.
+                assert_eq!(doc["flow_map"]["file"], "water_flow.png");
+                assert!(
+                    doc["flow_map"]["max_depth_m"]
+                        .as_f64()
+                        .is_some_and(|d| d > 0.0)
+                );
+                let flow = image::open(out.join("water_flow.png"))
+                    .expect("flow")
+                    .to_rgba8();
+                assert_eq!(flow.dimensions(), (64, 64));
                 let f = |v: &serde_json::Value| v.as_f64().expect("number");
                 let probe = &doc["probe"];
                 let at = [f(&probe[0]) - 320.0, f(&probe[2]), 320.0 - f(&probe[1])];
@@ -6069,6 +6088,11 @@ pub mod terrain {
         /// Cut the export into `tiles × tiles` engine folders (`tile_<x>_<y>/`) sharing one height range, with a `tiles.json` manifest; the resolution must divide (2..=16).
         #[serde(default)]
         pub tiles: Option<u32>,
+        /// With `tiles`: neighbouring tiles share their border row (the world resampled to
+        /// tiles × tw + 1 samples, so each tile has tw + 1 — 2ⁿ+1 for Unity — and the seams meet).
+        /// Default true; false gives plain cuts that the engine must weld.
+        #[serde(default = "yes")]
+        pub shared_edges: bool,
         /// The material stack to translate: masked layers become weightmaps, `materials.json` carries the look, and the report's `loss` lists what the engine cannot take.
         #[serde(default)]
         pub materials: Vec<MaterialSpec>,
@@ -7668,12 +7692,12 @@ pub mod terrain {
                         let per = match p.tiles {
                             None => vec![(String::new(), extent, jd_terrain::blocked_boxes(&blocked, &height, extent, nav.pad_m)?)],
                             Some(n) if (2..=16).contains(&n) && height.width() % n == 0 && height.height() % n == 0 => {
-                                let (tw, th) = (height.width() / n, height.height() / n);
                                 let te = [extent[0] / f64::from(n), extent[1] / f64::from(n)];
                                 let mut v = Vec::new();
                                 for ty in 0..n {
                                     for tx in 0..n {
-                                        let (b, h) = (blocked.crop(tx * tw, ty * th, tw, th)?, height.crop(tx * tw, ty * th, tw, th)?);
+                                        // Cut as the tiles are, so each nav.json matches its heightmap.
+                                        let (b, h) = (jd_terrain::tile_of(&blocked, n, tx, ty, p.shared_edges)?, jd_terrain::tile_of(&height, n, tx, ty, p.shared_edges)?);
                                         v.push((format!("tile_{tx}_{ty}"), te, jd_terrain::blocked_boxes(&b, &h, te, nav.pad_m)?));
                                     }
                                 }
@@ -7758,7 +7782,7 @@ pub mod terrain {
                     }
                 }
                 let mut report = match p.tiles {
-                    Some(n) => jd_terrain::export_profile_tiled(p.profile, &height, &refs, &stack, &dir, p.range_m, Some(&geo), extent, n, holes.as_ref())?,
+                    Some(n) => jd_terrain::export_profile_tiled(p.profile, &height, &refs, &stack, &dir, p.range_m, Some(&geo), extent, n, holes.as_ref(), p.shared_edges)?,
                     None => jd_terrain::export_profile_with_holes(p.profile, &height, &refs, &stack, &dir, p.range_m, Some(&geo), holes.as_ref())?,
                 };
                 if !caves.is_empty() {
@@ -7815,6 +7839,11 @@ pub mod terrain {
                     }
                     std::fs::write(dir.join("water.json"), serde_json::to_vec_pretty(&water.doc(Some(name))).map_err(|e| JdError::new(ErrorCode::E_INTERNAL, e.to_string()))?)?;
                     report.files.extend([name.to_owned(), "water.json".to_owned()]);
+                    if let Some(f) = &water.flow {
+                        // Rows as the water mesh's format reads them: Unity's FBX north first.
+                        std::fs::write(dir.join("water_flow.png"), f.png(p.profile == jd_terrain::EngineProfile::Unity)?)?;
+                        report.files.push("water_flow.png".to_owned());
+                    }
                     let readme = dir.join("README.md");
                     let mut text = std::fs::read_to_string(&readme).unwrap_or_default();
                     text.push_str(&match p.profile {

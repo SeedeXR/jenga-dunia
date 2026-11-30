@@ -110,7 +110,7 @@ pub use ocean::{
 };
 pub use profiles::{
     EngineProfile, ProfileMaterial, ProfileReport, ProfileSettings, export_profile,
-    export_profile_tiled, export_profile_with, export_profile_with_holes,
+    export_profile_tiled, export_profile_with, export_profile_with_holes, tile_of,
 };
 pub use rain::{RainParams, orographic_rain};
 pub use rocks::{RockParams, rock_mesh};
@@ -136,5 +136,5 @@ pub use stamp::{
     place_stamp,
 };
 pub use strata::{StrataParams, strata_hardness};
-pub use water::{FallSheet, fall_sheets, water_surface};
+pub use water::{FallSheet, FlowMap, MANNING_N, fall_sheets, flow_map, water_surface};
 pub use yardang::{YardangParams, wind_abrasion};

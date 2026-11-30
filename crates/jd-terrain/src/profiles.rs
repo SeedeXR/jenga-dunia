@@ -93,6 +93,53 @@ pub struct ProfileMaterial<'a> {
     pub blend: crate::mesh::Blend,
 }
 
+/// Block (tx, ty) of `f` cut into `tiles` × `tiles` (x east, y north): a plain cut of
+/// width / tiles samples, or — `shared` — tw + 1 samples of the field resampled to tiles × tw + 1,
+/// so a block's last row is its neighbour's first.
+pub fn tile_of(
+    f: &Heightfield,
+    tiles: u32,
+    tx: u32,
+    ty: u32,
+    shared: bool,
+) -> JdResult<Heightfield> {
+    if tiles == 0
+        || tx >= tiles
+        || ty >= tiles
+        || !f.width().is_multiple_of(tiles)
+        || !f.height().is_multiple_of(tiles)
+    {
+        return Err(JdError::invalid(
+            "tiles",
+            format!(
+                "tile ({tx}, {ty}) of {tiles}² does not cut {}×{}",
+                f.width(),
+                f.height()
+            ),
+        ));
+    }
+    let (tw, th) = (f.width() / tiles, f.height() / tiles);
+    if !shared {
+        return f.crop(tx * tw, ty * th, tw, th);
+    }
+    let (nw, nh) = (tiles * tw + 1, tiles * th + 1);
+    // Corner-aligned: sample i of the resampled field sits at i · (w − 1) / (nw − 1) of the original.
+    let (sx, sy) = (
+        (f.width() - 1) as f32 / (nw - 1) as f32,
+        (f.height() - 1) as f32 / (nh - 1) as f32,
+    );
+    let mut out = Heightfield::new(tw + 1, th + 1, f.tile_size(), f.halo())?;
+    out.fill_with(|x, y| {
+        let (u, v) = (((tx * tw + x) as f32) * sx, ((ty * th + y) as f32) * sy);
+        let (x0, y0) = (u.floor() as u32, v.floor() as u32);
+        let (x1, y1) = ((x0 + 1).min(f.width() - 1), (y0 + 1).min(f.height() - 1));
+        let (fx, fy) = (u - x0 as f32, v - y0 as f32);
+        let row = |y| f.get(x0, y) + (f.get(x1, y) - f.get(x0, y)) * fx;
+        row(y0) + (row(y1) - row(y0)) * fy
+    });
+    Ok(out)
+}
+
 /// Write the profile for `height` with `masks` (name, 0..1 field) as weightmaps.
 pub fn export_profile(
     profile: EngineProfile,
@@ -107,7 +154,10 @@ pub fn export_profile(
 /// [`export_profile_with`] cut into `tiles × tiles` blocks, one engine folder per block
 /// (`tile_<x>_<y>/`, x east, y north from the south-west corner) sharing one height range so
 /// the blocks line up, plus a `tiles.json` manifest with each block's origin and size in metres.
-/// Blocks are plain cuts (no overlap): engines that want 2ⁿ+1 samples per tile get a loss note.
+/// With `shared` the world is first resampled (bilinear, corners kept) to `tiles` × tw + 1
+/// samples a side, so every block has tw + 1 and neighbours repeat the same edge row — seams that
+/// meet (World Machine's "edge vertices should match the adjacent tiles"; Unity's 2ⁿ+1 neighbour
+/// terrains). Without it blocks are plain cuts and the report says the seams need welding.
 #[allow(clippy::too_many_arguments)]
 pub fn export_profile_tiled(
     profile: EngineProfile,
@@ -120,6 +170,7 @@ pub fn export_profile_tiled(
     extent_m: [f64; 2],
     tiles: u32,
     holes: Option<&Heightfield>,
+    shared: bool,
 ) -> JdResult<ProfileReport> {
     if !(2..=16).contains(&tiles) {
         return Err(JdError::invalid("tiles", "must be within 2..=16"));
@@ -143,10 +194,10 @@ pub fn export_profile_tiled(
         for tx in 0..tiles {
             let name = format!("tile_{tx}_{ty}");
             let sub = dir.join(&name);
-            let hf = height.crop(tx * tw, ty * th, tw, th)?;
+            let hf = tile_of(height, tiles, tx, ty, shared)?;
             let cut: Vec<(String, Heightfield)> = masks
                 .iter()
-                .map(|(n, m)| Ok((n.clone(), m.crop(tx * tw, ty * th, tw, th)?)))
+                .map(|(n, m)| Ok((n.clone(), tile_of(m, tiles, tx, ty, shared)?)))
                 .collect::<JdResult<_>>()?;
             let refs: Vec<(String, &Heightfield)> =
                 cut.iter().map(|(n, m)| (n.clone(), m)).collect();
@@ -167,7 +218,7 @@ pub fn export_profile_tiled(
                 })
                 .collect();
             let cut_holes = holes
-                .map(|m| m.crop(tx * tw, ty * th, tw, th))
+                .map(|m| tile_of(m, tiles, tx, ty, shared))
                 .transpose()?;
             let r = export_profile_with_holes(
                 profile,
@@ -192,16 +243,23 @@ pub fn export_profile_tiled(
             }
         }
     }
-    let mut loss = vec!["tiles are plain cuts: neighbouring blocks share no edge row, so an engine that stitches tiles needs its seams welded (Unity: neighbour terrains; Unreal: World Partition's landscape streaming proxies)".to_owned()];
-    if profile == EngineProfile::Unity && !(tw - 1).is_power_of_two() {
+    let side = if shared { [tw + 1, th + 1] } else { [tw, th] };
+    let mut loss = Vec::new();
+    if shared {
+        loss.push(format!("tiles share their border row: the world was resampled (bilinear, corners kept) from {w}×{h} to {}×{} samples, so the tiles' heights are interpolated — a sharp peak can come out a little lower", tiles * tw + 1, tiles * th + 1));
+    } else {
+        loss.push("tiles are plain cuts: neighbouring blocks share no edge row, so an engine that stitches tiles needs its seams welded (Unity: neighbour terrains; Unreal: World Partition's landscape streaming proxies)".to_owned());
+    }
+    if profile == EngineProfile::Unity && !(side[0] - 1).is_power_of_two() {
         loss.push(format!(
-            "Unity wants 2ⁿ+1 samples per terrain tile; these are {tw}×{th}"
+            "Unity wants 2ⁿ+1 samples per terrain tile; these are {}×{}",
+            side[0], side[1]
         ));
     }
     std::fs::write(
         dir.join("tiles.json"),
         serde_json::to_vec_pretty(
-            &serde_json::json!({ "engine": match profile { EngineProfile::Unity => "unity", EngineProfile::Unreal => "unreal" }, "tiles": tiles, "range_m": range, "blocks": manifest, "loss": loss }),
+            &serde_json::json!({ "engine": match profile { EngineProfile::Unity => "unity", EngineProfile::Unreal => "unreal" }, "tiles": tiles, "shared_edges": shared, "range_m": range, "blocks": manifest, "loss": loss }),
         )?,
     )?;
     files.push("tiles.json".to_owned());
@@ -543,7 +601,42 @@ pub fn export_profile_with_holes(
             files.push(file.clone());
             splats.push(serde_json::json!({ "file": file, "channels": chunk.iter().map(|(n, _)| *n).collect::<Vec<_>>() }));
         }
-        let manifest = serde_json::json!({ "engine": match profile { EngineProfile::Unity => "unity", EngineProfile::Unreal => "unreal" }, "layers": layers, "ao": "ao.png", "holes": holes.map(|_| "holes.png"), "splatmaps": splats, "loss": loss });
+        // Material ID map (World Machine's "Material ID … as bytemap"): per sample the strongest
+        // paint layer, 1-based in `weights` order, 0 where none weighs more than 0 (the base).
+        if weights.len() > 255 {
+            loss.push(format!(
+                "material_id.png not written: {} paint layers do not fit an 8-bit ID",
+                weights.len()
+            ));
+        }
+        let id_map = if weights.is_empty() || weights.len() > 255 {
+            None
+        } else {
+            let mut img = image::GrayImage::new(w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    let (mut best, mut id) = (0.0f32, 0u8);
+                    for (k, (_, f)) in weights.iter().enumerate() {
+                        let v = f.get(x, y);
+                        if v > best {
+                            (best, id) = (v, k as u8 + 1);
+                        }
+                    }
+                    img.put_pixel(x, h - 1 - y, image::Luma([id]));
+                }
+            }
+            img.save(dir.join("material_id.png")).map_err(|e| {
+                JdError::new(
+                    jd_types::ErrorCode::E_INTERNAL,
+                    format!("PNG write failed: {e}"),
+                )
+            })?;
+            files.push("material_id.png".to_owned());
+            Some(
+                serde_json::json!({ "file": "material_id.png", "ids": std::iter::once("base").chain(weights.iter().map(|(n, _)| *n)).collect::<Vec<_>>() }),
+            )
+        };
+        let manifest = serde_json::json!({ "engine": match profile { EngineProfile::Unity => "unity", EngineProfile::Unreal => "unreal" }, "layers": layers, "ao": "ao.png", "holes": holes.map(|_| "holes.png"), "splatmaps": splats, "material_id": id_map, "loss": loss });
         std::fs::write(
             dir.join("materials.json"),
             serde_json::to_vec_pretty(&manifest)?,
@@ -642,6 +735,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_tiles_repeat_their_neighbours_edge_and_keep_the_worlds_corners() {
+        let mut f = Heightfield::new(64, 64, 64, 0).expect("hf");
+        f.fill_with(|x, y| (x as f32 * 0.31).sin() * 10.0 + y as f32);
+        let t = |tx, ty| tile_of(&f, 2, tx, ty, true).expect("tile");
+        let (sw, se, nw) = (t(0, 0), t(1, 0), t(0, 1));
+        assert_eq!((sw.width(), sw.height()), (33, 33), "2ⁿ+1 for Unity");
+        for k in 0..33 {
+            assert_eq!(sw.get(32, k), se.get(0, k), "east seam row {k}");
+            assert_eq!(sw.get(k, 32), nw.get(k, 0), "north seam column {k}");
+        }
+        assert_eq!(sw.get(0, 0), f.get(0, 0));
+        assert_eq!(
+            t(1, 1).get(32, 32),
+            f.get(63, 63),
+            "the far corner is the world's"
+        );
+        // Plain cuts are the original samples.
+        let cut = tile_of(&f, 2, 1, 0, false).expect("cut");
+        assert_eq!((cut.width(), cut.get(0, 0)), (32, f.get(32, 0)));
+    }
+
+    #[test]
     fn a_hole_mask_becomes_holes_png_with_the_north_row_first() {
         let mut h = Heightfield::new(8, 8, 8, 0).expect("hf");
         h.fill_with(|x, _| x as f32);
@@ -709,6 +824,7 @@ mod tests {
             [6400.0, 6400.0],
             2,
             None,
+            false,
         )
         .expect("tiled");
         assert_eq!(r.size_px, [64, 64]);
@@ -748,6 +864,7 @@ mod tests {
                 [6400.0, 6400.0],
                 3,
                 None,
+                false
             )
             .is_err(),
             "64 does not divide by 3"
@@ -808,6 +925,18 @@ mod tests {
         assert_eq!(
             manifest["splatmaps"][0]["channels"][0], "snow",
             "the masked layers are packed four per RGBA splat map"
+        );
+        // The material ID map: 1 (snow) where its mask weighs, 0 (base) elsewhere; row 0 = north.
+        assert_eq!(
+            manifest["material_id"]["ids"],
+            serde_json::json!(["base", "snow"])
+        );
+        let ids = image::open(dir.path().join("u/material_id.png"))
+            .expect("ids")
+            .to_luma8();
+        assert_eq!(
+            (ids.get_pixel(2, 5).0[0], ids.get_pixel(30, 5).0[0]),
+            (1, 0)
         );
         assert!(dir.path().join("u/splat_0.png").exists());
         assert_eq!(manifest["ao"], "ao.png");

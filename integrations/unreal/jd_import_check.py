@@ -136,6 +136,16 @@ try:
         report["weightmap_source_formats"] = sorted({fmt(v) for v in weights.values()})
         details = {k: v for k, v in imported.items() if k.startswith("detail_")}
         report["detail_textures"] = {k: {"size": v.get("size"), "source_format": fmt(v)} for k, v in details.items()}
+        # The water's flow map: imported as linear, uncompressed vector data (TC_VectorDisplacementmap
+        # keeps 8 bits a channel), its size read back.
+        flow = os.path.join(profile, "water_flow.png")
+        if os.path.exists(flow):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import jd_landscape_material
+            tex = jd_landscape_material._import(flow, "/Game/JengaDunia/Water", "T_water_flow", "flow")
+            report["water_flow"] = {"size": [tex.blueprint_get_size_x(), tex.blueprint_get_size_y()],
+                                    "srgb": tex.get_editor_property("srgb"),
+                                    "compression": str(tex.get_editor_property("compression_settings"))}
         # Caves and water: import each cave_<n>.glb / water.glb and work out how Interchange mapped
         # our glTF axes (from the bounds caves.json / water.json record in the export frame), so the
         # README's placement is measured.
@@ -221,7 +231,8 @@ try:
             report["nav"] = n
             nav_ok = n["placed"] == n["volumes"] and abs(n["agent_max_slope"] - n["max_slope_deg"]) < 0.01
         # The profile promises a 16-bit grayscale heightmap and 8-bit grayscale weightmaps.
-        report["ok"] = cave_ok and mat_ok and scatter_ok and nav_ok and (
+        flow_ok = "water_flow" not in report or (report["water_flow"]["srgb"] is False and min(report["water_flow"]["size"]) > 0)
+        report["ok"] = cave_ok and mat_ok and scatter_ok and nav_ok and flow_ok and (
             bool(hm.get("size"))
             and fmt(hm) == "TSF G16"
             and all(fmt(v) == "TSF G8" for v in weights.values())
