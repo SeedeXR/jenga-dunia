@@ -22,9 +22,9 @@ Owner, 2026-11-30: "do all 8" (after the Terrain3D comparison: TokisanGames/Terr
 | T2 | 1 | landscape materials: Unity URP/HDRP Terrain Lit with height blend (≤4 layers) + mask maps; Unreal generated landscape material (LandscapeLayerBlend, height blend) + layer infos; headless checks | done |
 | T3 | 3 | anti-tiling: detiling (per-cell rotation), two scales, macro variation, cliff projection — Studio shader, Unreal material, Blender material (box projection); Unity built-in: noted | done (Blender: baked maps never repeat — nothing to do) |
 | T4 | 4 | colour (tint) + wetness: `blend: multiply` rows (tint = coloured, wet = grey 0.73 + roughness 0.4) masked by `jd.hydrology.wet_ground@1` or a painted mask; viewport + GLB baked, Unreal LandscapeLayerSample multiply, Unity warns | done (1100f9b) |
-| T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | todo |
+| T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | done (uncommitted): `rule` on rows; the brush slope filter is mask × rule (no separate brush param) |
 | T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | todo |
-| T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | done (uncommitted) |
+| T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | done (5a307c0) |
 | T8 | 8 | walkable mask: `jd.mask.walkable@1` (slope, water, holes, paint) → Unity NavMeshModifierVolume / Unreal NavModifierVolume; headless checks | todo |
 | T9 | addendum | sculpt feel (from the release's editor scripts): two-point ramp (drawable, ramps only along the stroke), Shift = smooth / Ctrl = invert while sculpting, brush falloff gamma | todo |
 | T10 | addendum | import sanity: warn when a heightmap's max is ≤ 2 m (0–1 normalised; scale it), height scale/offset on import | todo |
@@ -77,3 +77,7 @@ engine, docs, figures viewed, /code-review + /ponytail-review, gates, push after
 - 2026-11-30 T7: `terrain.sample` (points in metres, viewport mapping: first/last samples on the
   edges; bilinear; default every in-memory layer except `height`/`#lod`). Studio readout bottom
   right (bottom left collided with the hints), one request in flight, not logged, not busy.
+- 2026-11-30 T5: `rule {height_m, slope_deg, fades}` → weight = bands × mask, one helper for bake
+  and export; profiles name the row `rule_<n>` (its weight differs from its mask's). Brush slope
+  filter = paint a mask + slope rule (Terrain3D filters the stroke; here the row filters the paint).
+  Scatter slope/material filters (Ghidra note) left to T6.

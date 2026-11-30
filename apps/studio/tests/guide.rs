@@ -1237,6 +1237,42 @@ fn guide_wet_ground() {
 }
 
 #[test]
+#[ignore = "writes the user guide's figures (JD_GUIDE_OUT)"]
+fn guide_auto_rule() {
+    // A rock-grey row placed by slope (auto): the steep flanks turn grey, the gentle ground keeps
+    // the height ramp.
+    let dir = tempfile::tempdir().unwrap();
+    let server = world_of(dir.path(), 2048.0, 512);
+    let probe = server.clone();
+    ok(
+        &server,
+        "project.set_look",
+        json!({ "materials": [{ "albedo": [0.42, 0.40, 0.38], "roughness": 0.85 }] }),
+    );
+    ok(&server, "graph.evaluate", json!({ "lod": 0 }));
+    let mut h = studio(server);
+    ready(&mut h);
+    show(&mut h, "Material 1 auto");
+    h.get_by_label("Material 1 auto").click();
+    h.run_steps(1);
+    settle(&mut h, |_| {
+        !ok(&probe, "project.info", json!({}))["look"]["materials"][0]["rule"].is_null()
+    });
+    settle(&mut h, |_| true);
+    frame(&mut h, 0.6, 0.9);
+    settle(&mut h, |_| true);
+    show(&mut h, "Material 1 auto");
+    shot(
+        &mut h,
+        "desktop-materials-auto",
+        &[
+            Callout("Material 1 auto", ""),
+            Callout("Material 1 slope from (°)", ""),
+        ],
+    );
+}
+
+#[test]
 #[ignore = "records the user guide's videos (JD_GUIDE_OUT)"]
 fn film_hydrology() {
     let dir = tempfile::tempdir().unwrap();

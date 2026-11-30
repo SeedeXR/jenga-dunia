@@ -1709,6 +1709,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -1888,6 +1900,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         }
       }
     }
@@ -2164,6 +2223,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -2343,6 +2414,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         }
       }
     }
@@ -4230,6 +4348,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -4409,6 +4539,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         }
       }
     }
@@ -5134,6 +5311,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -5313,6 +5502,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         }
       }
     }
@@ -7545,6 +7781,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -7724,6 +7972,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -8258,6 +8553,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -8437,6 +8744,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -8962,6 +9316,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -9141,6 +9507,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -9557,6 +9970,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -9736,6 +10161,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -10222,6 +10694,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -10401,6 +10885,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -10607,6 +11138,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -10786,6 +11329,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -11181,6 +11771,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -11360,6 +11962,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -11776,6 +12425,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -11955,6 +12616,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -12460,6 +13168,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -12639,6 +13359,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         },
         "ScatterLook": {
           "description": "Scatter settings of the look.",
@@ -13558,6 +14325,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -13737,6 +14516,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         }
       }
     },
@@ -14074,6 +14900,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -14253,6 +15091,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         }
       }
     },
@@ -15859,6 +16744,18 @@ expression: list
               "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
               "$ref": "#/$defs/Blend",
               "default": "replace"
+            },
+            "rule": {
+              "description": "Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`\nwhen it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name\nsuch a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its\nweightmap.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -16038,6 +16935,53 @@ expression: list
               "const": "multiply"
             }
           ]
+        },
+        "Rule": {
+          "description": "A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope\nfilters): its weight is band(height) × band(slope), each band soft over its fade.",
+          "type": "object",
+          "properties": {
+            "height_m": {
+              "description": "Heights the row covers, metres `[from, to]`; unset = every height.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "slope_deg": {
+              "description": "Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "default": null
+            },
+            "height_fade_m": {
+              "description": "Width of the height band's soft edges, metres (0 = a hard line).",
+              "type": "number",
+              "format": "float",
+              "default": 10.0
+            },
+            "slope_fade_deg": {
+              "description": "Width of the slope band's soft edges, degrees.",
+              "type": "number",
+              "format": "float",
+              "default": 5.0
+            }
+          },
+          "additionalProperties": false
         }
       }
     },

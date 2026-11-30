@@ -91,8 +91,8 @@ pub use karst::{KarstParams, Sinkhole, SinkholeProfile, karst_sinkholes};
 pub use landform::{Fingerprint, GEOMORPHON_NAMES, SlopeStats, fingerprint, geomorphons};
 pub use lava::{LavaParams, LavaResult, LavaVent, lava_flow};
 pub use masks::{
-    Pattern, TerrainAction, aspect_mask, edge_fade, occlusion_mask, pattern_mask, terrain_action,
-    wet_ground,
+    Pattern, Rule, TerrainAction, aspect_mask, edge_fade, occlusion_mask, pattern_mask, rule_mask,
+    terrain_action, wet_ground,
 };
 pub use mesh::{
     BakedMaps, Blend, GridMesh, MaterialLayer, MeshExportReport, MeshTopology, auto_step,

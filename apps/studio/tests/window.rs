@@ -1819,6 +1819,49 @@ fn the_materials_section_edits_the_stack_and_rebakes_the_maps() {
         h.step();
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Auto (a slope rule): the row is placed on 35–90° slopes; its "from" field moves the band,
+    // the maps re-bake; off again.
+    let before = bakes(h.state());
+    h.get_by_label("Material 1 auto").scroll_to_me();
+    h.run();
+    h.get_by_label("Material 1 auto").click();
+    h.run_steps(1);
+    let until = Instant::now() + Duration::from_secs(20);
+    while look()[0]["rule"]["slope_deg"] != json!([35.0, 90.0]) {
+        assert!(
+            Instant::now() < until,
+            "the rule was not written: {}",
+            look()
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    settle(&mut h, |a| bakes(a) > before);
+    fill(&mut h, "Material 1 slope from (°)", "20");
+    h.key_press(eframe::egui::Key::Tab);
+    h.run_steps(1);
+    let until = Instant::now() + Duration::from_secs(20);
+    while look()[0]["rule"]["slope_deg"][0] != 20.0 {
+        assert!(
+            Instant::now() < until,
+            "the band was not written: {}",
+            look()
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.get_by_label("Material 1 auto").click();
+    h.run_steps(1);
+    let until = Instant::now() + Duration::from_secs(20);
+    while !look()[0]["rule"].is_null() {
+        assert!(
+            Instant::now() < until,
+            "the rule was not cleared: {}",
+            look()
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // Multiply (wet ground): the row turns into a flat grey, glossier multiply layer — the
     // detail goes, its box hides — and the maps re-bake; a second click turns it back.
     let before = bakes(h.state());

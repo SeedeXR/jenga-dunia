@@ -1999,6 +1999,54 @@ impl StudioApp {
                         o.remove("blend");
                     }
                 }
+                let mut auto = !m["rule"].is_null();
+                if look::checkbox(ui, &mut auto, &format!("Material {} auto", i + 1))
+                    .on_hover_text("Place this row by slope instead of (or within) its mask: Terrain3D's autoshader — starts at 35–90° (rock on steep ground); the look's `rule` also takes a height band")
+                    .changed()
+                {
+                    // Off drops the slope band; a height band set elsewhere (a snow line) stays.
+                    m["rule"] = if auto {
+                        json!({ "slope_deg": [35, 90] })
+                    } else if m["rule"]["height_m"].is_null() {
+                        Value::Null
+                    } else {
+                        json!({ "height_m": m["rule"]["height_m"].clone() })
+                    };
+                }
+                if auto {
+                    // Committed on Enter or leaving the field, as the tile field.
+                    for (k, end) in [(0, "from"), (1, "to")] {
+                        let label = format!("Material {} slope {end} (°)", i + 1);
+                        let id = ui.scope_id().with(("material-slope", i, k));
+                        let mut v = ui
+                            .data_mut(|d| d.get_temp::<String>(id))
+                            .unwrap_or_else(|| {
+                                let v = &m["rule"]["slope_deg"][k];
+                                if v.is_null() { String::new() } else { number(v) }
+                            });
+                        let r = look::input(ui, &mut v, 40.0, "", &label).on_hover_text(if k == 0 {
+                            "The gentlest slope the row covers, degrees"
+                        } else {
+                            "The steepest slope the row covers, degrees"
+                        });
+                        if r.lost_focus() {
+                            if let Ok(x) = v.trim().parse::<f64>()
+                                && (0.0..=90.0).contains(&x)
+                            {
+                                if m["rule"]["slope_deg"].is_null() {
+                                    m["rule"]["slope_deg"] = json!([0, 90]);
+                                }
+                                // Never a reversed band: from stays ≤ to.
+                                let other = m["rule"]["slope_deg"][1 - k].as_f64().unwrap_or(if k == 0 { 90.0 } else { 0.0 });
+                                let x = if k == 0 { x.min(other) } else { x.max(other) };
+                                m["rule"]["slope_deg"][k] = json!(x);
+                            }
+                            ui.data_mut(|d| d.remove::<String>(id));
+                        } else if r.has_focus() {
+                            ui.data_mut(|d| d.insert_temp(id, v));
+                        }
+                    }
+                }
                 let mut detail = !m["detail"].is_null();
                 if !multiply && look::checkbox(ui, &mut detail, &format!("Material {} detail", i + 1))
                     .on_hover_text("Tileable detail: a seamless grain tile repeated every tile_m metres, blended by this layer's mask in the viewport, baked into exported maps by world position, written as tiles for Unity and Unreal")

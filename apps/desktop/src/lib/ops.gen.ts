@@ -421,6 +421,17 @@ repetition, technique 3) — offsets, not rotations, so the normals stay valid. 
 
 export type Blend = "replace" | "multiply";
 
+export type Rule = {
+  /** Heights the row covers, metres `[from, to]`; unset = every height. */
+  "height_m"?: [number, number] | null;
+  /** Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope. */
+  "slope_deg"?: [number, number] | null;
+  /** Width of the height band's soft edges, metres (0 = a hard line). */
+  "height_fade_m"?: number;
+  /** Width of the slope band's soft edges, degrees. */
+  "slope_fade_deg"?: number;
+};
+
 export type MaterialSpec = {
   /** 0..1 mask layer that weights this material (omit for everywhere). */
   "mask"?: string | null;
@@ -446,6 +457,11 @@ generated Unreal material; all off by default. */
 roughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo
 [0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only. */
   "blend"?: Blend;
+  /** Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`
+when it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name
+such a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its
+weightmap. */
+  "rule"?: Rule | null;
 };
 
 export type GraphAddCaveResult = {

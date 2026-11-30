@@ -314,9 +314,154 @@ pub fn wet_ground(
     Ok(out)
 }
 
+/// A material row's automatic placement (Terrain3D's autoshader, World Creator's height and slope
+/// filters): its weight is band(height) × band(slope), each band soft over its fade.
+#[derive(
+    Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    /// Heights the row covers, metres `[from, to]`; unset = every height.
+    #[serde(default)]
+    pub height_m: Option<[f32; 2]>,
+    /// Slopes the row covers, degrees `[from, to]` (rock on cliffs: `[35, 90]`); unset = every slope.
+    #[serde(default)]
+    pub slope_deg: Option<[f32; 2]>,
+    /// Width of the height band's soft edges, metres (0 = a hard line).
+    #[serde(default = "rule_height_fade")]
+    pub height_fade_m: f32,
+    /// Width of the slope band's soft edges, degrees.
+    #[serde(default = "rule_slope_fade")]
+    pub slope_fade_deg: f32,
+}
+fn rule_height_fade() -> f32 {
+    10.0
+}
+fn rule_slope_fade() -> f32 {
+    5.0
+}
+
+impl Rule {
+    /// Bands run from ≤ to, fades are ≥ 0.
+    pub fn validate(&self) -> JdResult<()> {
+        for (name, band, fade) in [
+            ("rule.height_m", self.height_m, self.height_fade_m),
+            ("rule.slope_deg", self.slope_deg, self.slope_fade_deg),
+        ] {
+            if !(fade >= 0.0 && fade.is_finite())
+                || band.is_some_and(|[a, b]| !(a.is_finite() && b.is_finite() && a <= b))
+            {
+                return Err(JdError::invalid(
+                    name,
+                    "a band is [from, to] with from ≤ to, its fade ≥ 0",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The 0..1 weight `rule` gives every cell of `h`.
+pub fn rule_mask(h: &Heightfield, spacing_m: [f32; 2], rule: &Rule) -> JdResult<Heightfield> {
+    rule.validate()?;
+    // Soft edges: a smoothstep across `fade` centred on each end (a step when fade is 0).
+    let edge = |v: f32, at: f32, fade: f32| {
+        if fade == 0.0 {
+            return f32::from(u8::from(v >= at));
+        }
+        let t = ((v - at) / fade + 0.5).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    // An end at or past the domain's own limit (0° / 90°, the field's lowest / highest point) has
+    // no fade: a band "from 0°" covers flat ground fully, not by half.
+    let band = |v: f32, b: Option<[f32; 2]>, fade: f32, [min, max]: [f32; 2]| {
+        b.map_or(1.0, |[lo, hi]| {
+            let below = if lo <= min { 1.0 } else { edge(v, lo, fade) };
+            let above = if hi >= max { 0.0 } else { edge(v, hi, fade) };
+            below * (1.0 - above)
+        })
+    };
+    let slope = crate::sim::slope_mask(h, spacing_m, 90.0)?;
+    let st = h.stats();
+    let mut out = Heightfield::new(h.width(), h.height(), h.tile_size(), h.halo())?;
+    out.fill_with(|x, y| {
+        band(
+            h.get(x, y),
+            rule.height_m,
+            rule.height_fade_m,
+            [st.min, st.max],
+        ) * band(
+            slope.get(x, y) * 90.0,
+            rule.slope_deg,
+            rule.slope_fade_deg,
+            [0.0, 90.0],
+        )
+    });
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_weights_cells_by_height_and_slope_bands_with_soft_edges() {
+        // A ramp rising 1 m per 1 m cell eastwards (45°) to x = 20, then flat at 20 m.
+        let mut h = Heightfield::new(40, 4, 64, 0).expect("hf");
+        h.fill_with(|x, _| (x as f32).min(20.0));
+        let steep = Rule {
+            height_m: None,
+            slope_deg: Some([35.0, 90.0]),
+            height_fade_m: 10.0,
+            slope_fade_deg: 5.0,
+        };
+        let m = rule_mask(&h, [1.0, 1.0], &steep).expect("rule");
+        assert_eq!(m.get(10, 1), 1.0, "45° is inside 35..90");
+        assert_eq!(m.get(30, 1), 0.0, "flat is not");
+        // A band from 0° covers flat ground fully (no fade below the domain).
+        let gentle = Rule {
+            slope_deg: Some([0.0, 30.0]),
+            ..steep
+        };
+        assert_eq!(
+            rule_mask(&h, [1.0, 1.0], &gentle)
+                .expect("gentle")
+                .get(30, 1),
+            1.0
+        );
+        let low = Rule {
+            height_m: Some([0.0, 10.0]),
+            slope_deg: None,
+            height_fade_m: 4.0,
+            slope_fade_deg: 5.0,
+        };
+        let m = rule_mask(&h, [1.0, 1.0], &low).expect("rule");
+        assert_eq!(m.get(5, 1), 1.0);
+        assert!(
+            (m.get(10, 1) - 0.5).abs() < 1e-6,
+            "half way across the top edge"
+        );
+        assert_eq!(m.get(13, 1), 0.0);
+        let hard = Rule {
+            height_fade_m: 0.0,
+            ..low
+        };
+        assert_eq!(
+            rule_mask(&h, [1.0, 1.0], &hard).expect("hard").get(10, 1),
+            0.0
+        );
+        assert!(
+            rule_mask(
+                &h,
+                [1.0, 1.0],
+                &Rule {
+                    height_m: Some([5.0, 1.0]),
+                    ..low
+                }
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn ground_is_wet_beside_water_and_dry_far_away_or_high_above_it() {

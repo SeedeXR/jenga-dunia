@@ -970,6 +970,9 @@ pub mod builtin {
             |ctx, args| {
                 for m in args.materials.iter().flatten() {
                     m.tiling.validate()?;
+                    if let Some(r) = &m.rule {
+                        r.validate()?;
+                    }
                 }
                 ctx.with_project(|p| {
                     mutate(p, "project.set_look", serde_json::to_value(&args)?)?;
@@ -1985,6 +1988,7 @@ pub mod graph {
             texture: None,
             tiling: Default::default(),
             blend: Default::default(),
+            rule: None,
         }
     }
 
@@ -5041,12 +5045,14 @@ pub mod graph {
                 serde_json::json!({ "path": dir.path().join("s.jdproj"), "name": "S", "world": world }),
             );
             call(&reg, &ctx, "graph.evaluate", serde_json::json!({}));
-            // 63 cells of 10 m: the sample (10, 20) sits at 100 m east, 200 m north.
+            // 63 cells of 10 m between the edge samples: the sample (10, 20) sits at 100 m east,
+            // 200 m north. Slope is over the engine's cell size, 630 m / 64.
+            const CELL: f32 = 630.0 / 64.0;
             let (want, slope) = ctx
                 .with_layer("height", |hf| {
                     let (dx, dy) = (
-                        (hf.get(11, 20) - hf.get(9, 20)) / 20.0,
-                        (hf.get(10, 21) - hf.get(10, 19)) / 20.0,
+                        (hf.get(11, 20) - hf.get(9, 20)) / (2.0 * CELL),
+                        (hf.get(10, 21) - hf.get(10, 19)) / (2.0 * CELL),
                     );
                     Ok((hf.get(10, 20), dx.hypot(dy).atan().to_degrees()))
                 })
@@ -5072,8 +5078,8 @@ pub mod graph {
             // rounds past the east rim is clamped onto it, not refused.
             let (edge, east) = ctx
                 .with_layer("height", |hf| {
-                    let d = (hf.get(1, 20) - hf.get(0, 20)) / 10.0;
-                    let n = (hf.get(0, 21) - hf.get(0, 19)) / 20.0;
+                    let d = (hf.get(1, 20) - hf.get(0, 20)) / CELL;
+                    let n = (hf.get(0, 21) - hf.get(0, 19)) / (2.0 * CELL);
                     Ok((d.hypot(n).atan().to_degrees(), hf.get(63, 20)))
                 })
                 .expect("edge");
@@ -5096,6 +5102,36 @@ pub mod graph {
                     Status::Error
                 );
             }
+            // A rule row (every slope, heights up to the middle of the range) exports as
+            // `rule_0` with that weight; a reversed band is refused when the look is saved.
+            let mid = ctx
+                .with_layer("height", |hf| {
+                    let s = hf.stats();
+                    Ok((s.min + s.max) / 2.0)
+                })
+                .expect("mid");
+            let rule = serde_json::json!({ "height_m": [-1.0e6, mid], "height_fade_m": 0.0 });
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.export_profile",
+                serde_json::json!({ "profile": "unity", "dir": dir.path().join("u"), "materials": [{ "albedo": [0.5, 0.5, 0.5], "rule": rule }] }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            let w = image::open(dir.path().join("u/weight_rule_0.png"))
+                .expect("weightmap")
+                .to_luma8();
+            let on = w.pixels().filter(|p| p.0[0] == 255).count();
+            assert!(
+                on > 0 && on < w.pixels().len(),
+                "{on} of {} cells",
+                w.pixels().len()
+            );
+            let bad = serde_json::json!({ "materials": [{ "albedo": [0.5, 0.5, 0.5], "rule": { "slope_deg": [40.0, 10.0] } }] });
+            assert_eq!(
+                call(&reg, &ctx, "project.set_look", bad).status,
+                Status::Error
+            );
         }
 
         #[test]
@@ -6562,6 +6598,12 @@ pub mod terrain {
         /// [0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.
         #[serde(default)]
         pub blend: jd_terrain::Blend,
+        /// Automatic placement: the row's weight is band(height) × band(slope) (× its `mask`
+        /// when it has one) — rock on slopes over 35°, snow above 1 800 m. Engine profiles name
+        /// such a row `<mask>_rule` (`rule_<n>` without a mask) and write that weight as its
+        /// weightmap.
+        #[serde(default)]
+        pub rule: Option<jd_terrain::Rule>,
     }
 
     /// An image texture set for a material layer.
@@ -6809,18 +6851,50 @@ pub mod terrain {
     }
 
     /// Resolve the stack's mask layers into fields (cloned out: the layer lock is not re-entrant).
+    /// A row's weight field: its mask layer, times its rule's bands on `height` when it has one.
+    fn material_mask(
+        ctx: &Context,
+        m: &MaterialSpec,
+        height: &str,
+    ) -> JdResult<Option<jd_terrain::Heightfield>> {
+        let mask = m
+            .mask
+            .as_ref()
+            .map(|name| ctx.with_layer(name, |hf| Ok(hf.clone())))
+            .transpose()?;
+        let Some(rule) = &m.rule else {
+            return Ok(mask);
+        };
+        let extent = ctx.with_project(|p| Ok(p.doc.world.extent_m))?;
+        let mut w = ctx.with_layer(height, |h| {
+            let sp = [
+                extent[0] as f32 / h.width() as f32,
+                extent[1] as f32 / h.height() as f32,
+            ];
+            jd_terrain::rule_mask(h, sp, rule)
+        })?;
+        if let Some(m) = mask {
+            if (m.width(), m.height()) != (w.width(), w.height()) {
+                return Err(JdError::invalid(
+                    "materials",
+                    "a rule's mask must match the height layer's size",
+                ));
+            }
+            let r = w.clone();
+            w.fill_with(|x, y| r.get(x, y) * m.get(x, y));
+        }
+        Ok(Some(w))
+    }
+
     fn material_layers(
         ctx: &Context,
         specs: &[MaterialSpec],
+        height: &str,
     ) -> JdResult<Vec<jd_terrain::MaterialLayer>> {
         specs
             .iter()
             .map(|m| {
-                let mask = m
-                    .mask
-                    .as_ref()
-                    .map(|name| ctx.with_layer(name, |hf| Ok(hf.clone())))
-                    .transpose()?;
+                let mask = material_mask(ctx, m, height)?;
                 Ok(jd_terrain::MaterialLayer {
                     mask,
                     albedo: m.albedo.map(|c| c as f32),
@@ -7212,7 +7286,7 @@ pub mod terrain {
                     return Err(JdError::invalid("max_px", "must be within 16..=8192"));
                 }
                 let extent = ctx.with_project(|proj| Ok(proj.doc.world.extent_m))?;
-                let layers = material_layers(ctx, &p.materials)?;
+                let layers = material_layers(ctx, &p.materials, &p.layer)?;
                 ctx.with_layer(&p.layer, |hf| {
                     use base64::Engine as _;
                     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
@@ -7315,7 +7389,9 @@ pub mod terrain {
                 // The viewport's mapping: the field's first and last samples sit on the edges.
                 let cell = |hf: &jd_terrain::Heightfield, [u, v]: [f32; 2]| {
                     let (w, h) = (hf.width().max(2) - 1, hf.height().max(2) - 1);
-                    (u / extent[0] * w as f32, v / extent[1] * h as f32, [extent[0] / w as f32, extent[1] / h as f32])
+                    // Slope over the engine's cell size (extent / cells), as the graph's slope nodes and
+                    // material rules measure it.
+                    (u / extent[0] * w as f32, v / extent[1] * h as f32, [extent[0] / hf.width() as f32, extent[1] / hf.height() as f32])
                 };
                 let bilinear = |hf: &jd_terrain::Heightfield, x: f32, y: f32| {
                     let (mx, my) = ((hf.width() - 1) as f32, (hf.height() - 1) as f32);
@@ -7381,7 +7457,7 @@ pub mod terrain {
                     Ok((path, proj.doc.world.extent_m))
                 })?;
                 let mut warnings = Vec::new();
-                let materials = material_layers(ctx, &p.materials)?;
+                let materials = material_layers(ctx, &p.materials, &p.layer)?;
                 if !materials.is_empty() && !matches!(path.extension().and_then(|e| e.to_str()), None | Some("glb")) {
                     warnings.push(Warning::new("W_EXPORT_LOSS", "`materials` are baked into GLB textures only; this format carries the base albedo (FBX) or no texture — export .glb or paint the layers in the engine from `terrain.export_profile`"));
                 }
@@ -7415,7 +7491,7 @@ pub mod terrain {
                     masks.push((name.clone(), ctx.with_layer(name, |hf| Ok(hf.clone()))?));
                 }
                 let refs: Vec<(String, &jd_terrain::Heightfield)> = masks.iter().map(|(n, hf)| (n.clone(), hf)).collect();
-                let mat_fields: Vec<Option<jd_terrain::Heightfield>> = p.materials.iter().map(|m| m.mask.as_ref().map(|n| ctx.with_layer(n, |hf| Ok(hf.clone()))).transpose()).collect::<JdResult<_>>()?;
+                let mat_fields: Vec<Option<jd_terrain::Heightfield>> = p.materials.iter().map(|m| material_mask(ctx, m, &p.layer)).collect::<JdResult<_>>()?;
                 let textures: Vec<Option<std::sync::Arc<jd_terrain::TextureSet>>> = p.materials.iter().map(|m| texture_of(ctx, &m.texture)).collect::<JdResult<_>>()?;
                 let stack: Vec<jd_terrain::ProfileMaterial<'_>> = p
                     .materials
@@ -7423,7 +7499,7 @@ pub mod terrain {
                     .zip(&mat_fields)
                     .zip(&textures)
                     .enumerate()
-                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: m.mask.clone().unwrap_or_else(|| format!("material_{i}")), mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone(), tiling: m.tiling, blend: m.blend })
+                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: match (&m.mask, &m.rule) { (Some(n), Some(_)) => format!("{n}_rule"), (None, Some(_)) => format!("rule_{i}"), (Some(n), None) => n.clone(), (None, None) => format!("material_{i}") }, mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone(), tiling: m.tiling, blend: m.blend })
                     .collect();
                 let geo = ctx.with_project(|proj| {
                     let w = &proj.doc.world;
