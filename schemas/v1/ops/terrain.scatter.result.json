@@ -90,6 +90,21 @@
           "type": "number",
           "format": "float",
           "default": 1.0
+        },
+        "n": {
+          "description": "The instance's up axis `[east, north, up]`, unit length: straight up unless the scatter's\n`align` tilts it towards the ground's normal.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [
+            0.0,
+            0.0,
+            1.0
+          ]
         }
       },
       "required": [

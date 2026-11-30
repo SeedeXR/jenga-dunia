@@ -210,7 +210,8 @@ try:
             import jd_scatter
             s = jd_scatter.build(trees)
             report["scatter"] = s
-            scatter_ok = s["instances"] == s["rows"] and s["lods"] == (s["lods_exported"] or 1)
+            scatter_ok = s["instances"] == s["rows"] and s["lods"] == (s["lods_exported"] or 1) \
+                and (s["first_up"] is None or all(abs(a - b) < 0.01 for a, b in zip(s["first_up"], s["first_up_csv"])))
         # Navigation blocks (nav.json): one NavModifierVolume per box, read back.
         nav_ok = True
         if os.path.exists(os.path.join(profile, "nav.json")):
@@ -218,7 +219,7 @@ try:
             import jd_nav
             n = jd_nav.verify(profile)
             report["nav"] = n
-            nav_ok = n["placed"] == n["volumes"]
+            nav_ok = n["placed"] == n["volumes"] and abs(n["agent_max_slope"] - n["max_slope_deg"]) < 0.01
         # The profile promises a 16-bit grayscale heightmap and 8-bit grayscale weightmaps.
         report["ok"] = cave_ok and mat_ok and scatter_ok and nav_ok and (
             bool(hm.get("size"))

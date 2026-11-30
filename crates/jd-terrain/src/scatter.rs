@@ -31,6 +31,10 @@ pub struct ScatterParams {
     /// off cliffs, boulders on them.
     #[serde(default)]
     pub slope_deg: Option<[f32; 2]>,
+    /// 0..1: tilt each instance towards the ground's normal (0 = upright trees, 1 = rocks lying on
+    /// the slope; needs the height layer).
+    #[serde(default)]
+    pub align: f32,
 }
 fn one() -> f32 {
     1.0
@@ -50,6 +54,22 @@ pub struct ScatterPoint {
     /// Growth 0..1 at the scatter's `time` (1 = mature; always 1 without a timeline). Writers scale by it.
     #[serde(default = "one")]
     pub age: f32,
+    /// The instance's up axis `[east, north, up]`, unit length: straight up unless the scatter's
+    /// `align` tilts it towards the ground's normal.
+    #[serde(default = "up")]
+    pub n: [f32; 3],
+}
+fn up() -> [f32; 3] {
+    [0.0, 0.0, 1.0]
+}
+/// cos 0.1°: an up axis whose vertical component is below this counts as tilted.
+pub const TILTED_UP: f32 = 0.999_998_5;
+
+impl ScatterPoint {
+    /// Tilted off the vertical by more than 0.1° (the threshold every writer and importer uses).
+    pub fn tilted(&self) -> bool {
+        self.n[2] < TILTED_UP
+    }
 }
 
 /// splitmix64 — small, fast, deterministic.
@@ -122,6 +142,12 @@ pub fn scatter_points(
             return Err(JdError::invalid("slope_deg", "needs the height layer"));
         }
     }
+    if !(0.0..=1.0).contains(&p.align) {
+        return Err(JdError::invalid("align", "must be within 0..=1"));
+    }
+    if p.align > 0.0 && height.is_none() {
+        return Err(JdError::invalid("align", "needs the height layer"));
+    }
     let nx = (extent_m[0] / p.spacing_m as f64).ceil() as u64;
     let ny = (extent_m[1] / p.spacing_m as f64).ceil() as u64;
     if nx * ny > 50_000_000 {
@@ -158,7 +184,8 @@ pub fn scatter_points(
                     continue;
                 }
                 let z = height.map_or(0.0, |hf| sample(hf, extent_m, u, v));
-                if let (Some([lo, hi]), Some(hf)) = (p.slope_deg, height) {
+                let mut normal = up();
+                if let Some(hf) = height.filter(|_| p.slope_deg.is_some() || p.align > 0.0) {
                     // Central differences one cell apart, held inside the world at its edges.
                     let at = |du: f32, dv: f32| {
                         let (a, b) = (
@@ -169,12 +196,32 @@ pub fn scatter_points(
                     };
                     let ((e, ea, _), (w, wa, _)) = (at(cell, 0.0), at(-cell, 0.0));
                     let ((n, _, nb), (s, _, sb)) = (at(0.0, cell), at(0.0, -cell));
-                    let g = ((e - w) / (ea - wa).max(1e-6)).hypot((n - s) / (nb - sb).max(1e-6));
-                    if !(lo..=hi).contains(&g.atan().to_degrees()) {
+                    let (gx, gy) = ((e - w) / (ea - wa).max(1e-6), (n - s) / (nb - sb).max(1e-6));
+                    if let Some([lo, hi]) = p.slope_deg
+                        && !(lo..=hi).contains(&gx.hypot(gy).atan().to_degrees())
+                    {
                         continue;
                     }
+                    if p.align > 0.0 {
+                        // The ground's normal (−gx, −gy, 1), blended from straight up by `align`.
+                        let len = (gx * gx + gy * gy + 1.0).sqrt();
+                        let t = [
+                            -gx / len * p.align,
+                            -gy / len * p.align,
+                            1.0 + (1.0 / len - 1.0) * p.align,
+                        ];
+                        let l = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+                        normal = t.map(|c| c / l);
+                    }
                 }
-                out.push(ScatterPoint { u, v, z, r, age });
+                out.push(ScatterPoint {
+                    u,
+                    v,
+                    z,
+                    r,
+                    age,
+                    n: normal,
+                });
             }
         }
     }
@@ -194,17 +241,27 @@ pub fn write_points_engine(
 ) -> JdResult<u64> {
     let bytes = match engine {
         crate::EngineProfile::Unreal => {
-            let mut s = String::from("Name,X,Y,Z,Yaw,Scale\n");
+            // Tilted instances carry their up axis in Unreal's frame (X east, Y south, Z up).
+            let tilt = points.iter().any(ScatterPoint::tilted);
+            let mut s = String::from(if tilt {
+                "Name,X,Y,Z,Yaw,Scale,NX,NY,NZ\n"
+            } else {
+                "Name,X,Y,Z,Yaw,Scale\n"
+            });
             for (i, p) in points.iter().enumerate() {
                 let y_cm = (extent_m[1] as f32 - p.v) * 100.0;
                 s.push_str(&format!(
-                    "inst_{i},{:.1},{:.1},{:.1},{:.2},{:.3}\n",
+                    "inst_{i},{:.1},{:.1},{:.1},{:.2},{:.3}",
                     p.u * 100.0,
                     y_cm,
                     p.z * 100.0,
                     p.r * 360.0,
                     (0.8 + 0.4 * p.r) * p.age
                 ));
+                if tilt {
+                    s.push_str(&format!(",{:.4},{:.4},{:.4}", p.n[0], -p.n[1], p.n[2]));
+                }
+                s.push('\n');
             }
             s.into_bytes()
         }
@@ -216,6 +273,8 @@ pub fn write_points_engine(
                         "x": p.u, "y": p.z, "z": p.v,
                         "nx": p.u / extent_m[0] as f32, "nz": p.v / extent_m[1] as f32,
                         "yaw_deg": p.r * 360.0, "scale": (0.8 + 0.4 * p.r) * p.age, "age": p.age,
+                        // Unity's terrain trees stand upright; the tilt is listed for other uses.
+                        "up": [p.n[0], p.n[2], p.n[1]],
                     })
                 })
                 .collect();
@@ -323,13 +382,19 @@ pub fn write_points_with(
         .map(|e| e.to_ascii_lowercase());
     let bytes = match ext.as_deref() {
         Some("csv") => {
-            let mut s = String::from("u,v,z,r,age\n");
+            // Tilted instances (`align`) add their up axis: east, north, up.
+            let tilt = points.iter().any(ScatterPoint::tilted);
+            let mut s = String::from(if tilt {
+                "u,v,z,r,age,nx,ny,nz\n"
+            } else {
+                "u,v,z,r,age\n"
+            });
             for p in points {
-                s.push_str(&format!(
-                    "{},{},{},{},{}
-",
-                    p.u, p.v, p.z, p.r, p.age
-                ));
+                s.push_str(&format!("{},{},{},{},{}", p.u, p.v, p.z, p.r, p.age));
+                if tilt {
+                    s.push_str(&format!(",{},{},{}", p.n[0], p.n[1], p.n[2]));
+                }
+                s.push('\n');
             }
             s.into_bytes()
         }
@@ -348,6 +413,16 @@ pub fn write_points_with(
     }
     std::fs::write(path, &bytes)?;
     Ok(bytes.len() as u64)
+}
+
+/// Hamilton product of quaternions `[x, y, z, w]`.
+fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
 }
 
 /// GLB with one 1 m proxy pyramid and an `EXT_mesh_gpu_instancing` node: per instance a
@@ -411,8 +486,22 @@ fn write_instances_glb(
     }
     let rot_off = bin.len();
     for p in points {
-        let half = std::f32::consts::PI * p.r; // yaw 2π·r as a quaternion about +Y
-        f32s(&mut bin, &[0.0, half.sin(), 0.0, half.cos()]);
+        // Yaw 2π·r about +Y, then the tilt that takes +Y onto the instance's up axis (in the
+        // mesh frame: x east, y up, z south): q = q_tilt · q_yaw.
+        let half = std::f32::consts::PI * p.r;
+        let yaw = [0.0, half.sin(), 0.0, half.cos()];
+        let n = [p.n[0], p.n[2], -p.n[1]];
+        let tilt = {
+            // Axis +Y × n = (n.z, 0, −n.x), angle acos(n.y).
+            let s = (n[2] * n[2] + n[0] * n[0]).sqrt();
+            let th = n[1].clamp(-1.0, 1.0).acos() / 2.0;
+            if s < 1e-6 {
+                [0.0, 0.0, 0.0, 1.0]
+            } else {
+                [n[2] / s * th.sin(), 0.0, -n[0] / s * th.sin(), th.cos()]
+            }
+        };
+        f32s(&mut bin, &quat_mul(tilt, yaw));
     }
     let sc_off = bin.len();
     for p in points {
@@ -485,6 +574,7 @@ mod tests {
                     seed: 3,
                     time,
                     slope_deg: None,
+                    align: 0.0,
                 },
             )
             .expect("scatter")
@@ -523,6 +613,7 @@ mod tests {
                     seed: 3,
                     time: Some(1.5),
                     slope_deg: None,
+                    align: 0.0,
                 }
             )
             .is_err()
@@ -537,6 +628,7 @@ mod tests {
             z: 5.0,
             r: 0.25,
             age: 1.0,
+            n: [0.0, 0.0, 1.0],
         }];
         let dir = tempfile::tempdir().expect("tmp");
         let ue = dir.path().join("ue.csv");
@@ -571,6 +663,7 @@ mod tests {
             z: 0.0,
             r: 0.5,
             age: 1.0,
+            n: [0.0, 0.0, 1.0],
         };
         let mut h = 7u64;
         let mut rnd = || {
@@ -611,6 +704,86 @@ mod tests {
     }
 
     #[test]
+    fn align_tilts_instances_to_the_ground_and_the_glb_rotation_carries_it() {
+        // A 45° ramp rising east (10 m per 10 m cell): the ground's normal is (−1, 0, 1)/√2.
+        let mut full = Heightfield::new(64, 64, 64, 0).expect("hf");
+        full.fill_with(|_, _| 1.0);
+        let mut h = full.clone();
+        h.fill_with(|x, _| 10.0 * x as f32);
+        let p = |align| ScatterParams {
+            spacing_m: 40.0,
+            jitter: 0.0,
+            seed: 1,
+            time: None,
+            slope_deg: None,
+            align,
+        };
+        let flat = scatter_points(&full, Some(&h), [640.0, 640.0], &p(0.0)).expect("upright");
+        assert!(flat.iter().all(|q| !q.tilted()));
+        let lying = scatter_points(&full, Some(&h), [640.0, 640.0], &p(1.0)).expect("lying");
+        let q = lying[5];
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            (q.n[0] + s).abs() < 1e-3 && q.n[1].abs() < 1e-3 && (q.n[2] - s).abs() < 1e-3,
+            "{:?}",
+            q.n
+        );
+        let half = scatter_points(&full, Some(&h), [640.0, 640.0], &p(0.5)).expect("half")[5];
+        assert!(
+            half.n[0] < 0.0 && half.n[0] > q.n[0],
+            "half the tilt: {:?}",
+            half.n
+        );
+        // The GLB instance rotation takes the proxy's +Y onto the up axis (mesh frame: x east,
+        // y up, z south).
+        let half_yaw = std::f32::consts::PI * q.r;
+        let tilt_then_yaw = {
+            let n = [q.n[0], q.n[2], -q.n[1]];
+            let s = (n[2] * n[2] + n[0] * n[0]).sqrt();
+            let th = n[1].acos() / 2.0;
+            quat_mul(
+                [n[2] / s * th.sin(), 0.0, -n[0] / s * th.sin(), th.cos()],
+                [0.0, half_yaw.sin(), 0.0, half_yaw.cos()],
+            )
+        };
+        let rotate = |q: [f32; 4], v: [f32; 3]| {
+            let p = quat_mul(
+                quat_mul(q, [v[0], v[1], v[2], 0.0]),
+                [-q[0], -q[1], -q[2], q[3]],
+            );
+            [p[0], p[1], p[2]]
+        };
+        let up = rotate(tilt_then_yaw, [0.0, 1.0, 0.0]);
+        assert!(
+            (up[0] + s).abs() < 1e-3 && (up[1] - s).abs() < 1e-3 && up[2].abs() < 1e-3,
+            "{up:?}"
+        );
+        assert!(
+            scatter_points(&full, None, [640.0, 640.0], &p(1.0)).is_err(),
+            "needs the height"
+        );
+        // Unreal gets the up axis as NX, NY (south), NZ columns.
+        let dir = tempfile::tempdir().expect("tmp");
+        let csv = dir.path().join("t.csv");
+        write_points_engine(&csv, &lying, [640.0, 640.0], crate::EngineProfile::Unreal)
+            .expect("csv");
+        let text = std::fs::read_to_string(&csv).expect("read");
+        assert!(
+            text.starts_with("Name,X,Y,Z,Yaw,Scale,NX,NY,NZ\n"),
+            "{}",
+            &text[..60]
+        );
+        // So does the plain CSV.
+        let plain = dir.path().join("p.csv");
+        write_points_with(&plain, &lying, [640.0, 640.0], None).expect("csv");
+        assert!(
+            std::fs::read_to_string(&plain)
+                .expect("read")
+                .starts_with("u,v,z,r,age,nx,ny,nz\n")
+        );
+    }
+
+    #[test]
     fn a_slope_band_keeps_points_on_the_slopes_it_names() {
         // 10 m cells: a 45° ramp over the west half (10 m up per cell), flat to the east.
         let mut full = Heightfield::new(64, 64, 64, 0).expect("hf");
@@ -623,6 +796,7 @@ mod tests {
             seed: 1,
             time: None,
             slope_deg,
+            align: 0.0,
         };
         let steep =
             scatter_points(&full, Some(&h), [640.0, 640.0], &p(Some([30.0, 60.0]))).expect("steep");
@@ -650,6 +824,7 @@ mod tests {
             seed: 7,
             time: None,
             slope_deg: None,
+            align: 0.0,
         };
         let pts = scatter_points(&full, None, [640.0, 640.0], &p).expect("scatter");
         assert_eq!(pts.len(), 64 * 64, "density 1 keeps every candidate");

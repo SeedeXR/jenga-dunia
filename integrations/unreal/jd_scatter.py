@@ -64,6 +64,11 @@ def _with_lods(meshes):
     return base
 
 
+def _tilted(row):
+    """A row tilted off the vertical (its NZ below cos 0.1°, the exporter's threshold)."""
+    return bool(row.get("NZ")) and float(row["NZ"]) < 0.9999985
+
+
 def build(csv_path, dest="/Game/JengaDunia/Scatter"):
     """Import the model, spawn `JD_Scatter` with a HISM of the CSV's instances; returns a summary."""
     side_path = csv_path + ".jd-scatter.json"
@@ -95,17 +100,32 @@ def build(csv_path, dest="/Game/JengaDunia/Scatter"):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import jd_nav  # beside this file: the Landscape's origin
     ox, oy = jd_nav.landscape_origin()
+    def rotation(r):
+        """The yaw, tilted so the instance's up axis is the row's NX, NY, NZ when it has one."""
+        if not r.get("NZ"):
+            return unreal.Rotator(0.0, 0.0, float(r["Yaw"]))
+        up = unreal.Vector(float(r["NX"]), float(r["NY"]), float(r["NZ"]))
+        yaw = unreal.Rotator(0.0, 0.0, float(r["Yaw"]))
+        return unreal.MathLibrary.make_rot_from_zx(up, unreal.MathLibrary.get_forward_vector(yaw))
+
     transforms = [unreal.Transform(
         location=[ox + float(r["X"]), oy + float(r["Y"]), float(r["Z"])],
-        rotation=[0.0, 0.0, float(r["Yaw"])],
+        rotation=rotation(r),
         scale=[float(r["Scale"])] * 3) for r in rows]
     hism.add_instances(transforms, False, True)
+    if side.get("cast_shadows") is False:
+        hism.set_cast_shadow(False)
     if side.get("cull_m"):
         cm = int(float(side["cull_m"]) * 100)
         hism.set_cull_distances(int(cm * 0.8), cm)
     return {
         "mesh": mesh.get_path_name(), "lods": mesh.get_num_lods(), "instances": hism.get_instance_count(),
         "rows": len(rows), "cull_cm": hism.get_editor_property("instance_end_cull_distance"),
+        "cast_shadow": hism.get_editor_property("cast_shadow"),
+        # The first tilted row's up axis as placed (the instance transform's Z), to check against the CSV.
+        "first_up": next(([round(z.x, 3), round(z.y, 3), round(z.z, 3)]
+                          for z, r in ((t.rotation.get_axis_z(), r) for t, r in zip(transforms, rows)) if _tilted(r)), None),
+        "first_up_csv": next(([float(r["NX"]), float(r["NY"]), float(r["NZ"])] for r in rows if _tilted(r)), None),
         "lods_exported": side.get("lods"),
     }
 

@@ -82,6 +82,14 @@
       "format": "float",
       "default": null
     },
+    "cast_shadows": {
+      "description": "With `engine`: whether the instances cast shadows (unset = the engine's default, yes).\nOff suits grass and pebbles; neither engine offers a per-instance shadow distance\n(Unity: Quality ▸ Shadow Distance; Unreal: the light's, or Virtual Shadow Maps).",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null
+    },
     "spacing_m": {
       "description": "Target spacing between points in metres (grid cell size); must be ≥ one sample spacing.",
       "type": "number",
@@ -122,6 +130,12 @@
       "minItems": 2,
       "maxItems": 2,
       "default": null
+    },
+    "align": {
+      "description": "0..1: tilt each instance towards the ground's normal (0 = upright trees, 1 = rocks lying on\nthe slope; needs the height layer).",
+      "type": "number",
+      "format": "float",
+      "default": 0.0
     }
   },
   "additionalProperties": false,

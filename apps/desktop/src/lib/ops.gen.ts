@@ -2257,6 +2257,10 @@ LODGroup tree prototype; Unreal: static-mesh LODs on a hierarchical instanced me
   /** With `engine`: how far away the instances are still drawn, metres (Unity: the Terrain's
 tree distance; Unreal: the instances' cull distance). Unset leaves the engine's default. */
   "cull_m"?: number | null;
+  /** With `engine`: whether the instances cast shadows (unset = the engine's default, yes).
+Off suits grass and pebbles; neither engine offers a per-instance shadow distance
+(Unity: Quality ▸ Shadow Distance; Unreal: the light's, or Virtual Shadow Maps). */
+  "cast_shadows"?: boolean | null;
   /** Target spacing between points in metres (grid cell size); must be ≥ one sample spacing. */
   "spacing_m": number;
   /** Random offset inside the cell, 0 (regular grid) .. 1 (anywhere in the cell). */
@@ -2270,6 +2274,9 @@ not placed, young ones carry `age` < 1 (writers scale by it). Omit for the full-
   /** Only where the ground's slope lies in `[from, to]` degrees (needs the height layer): trees
 off cliffs, boulders on them. */
   "slope_deg"?: [number, number] | null;
+  /** 0..1: tilt each instance towards the ground's normal (0 = upright trees, 1 = rocks lying on
+the slope; needs the height layer). */
+  "align"?: number;
 };
 
 export type ScatterPoint = {
@@ -2283,6 +2290,9 @@ export type ScatterPoint = {
   "r": number;
   /** Growth 0..1 at the scatter's `time` (1 = mature; always 1 without a timeline). Writers scale by it. */
   "age"?: number;
+  /** The instance's up axis `[east, north, up]`, unit length: straight up unless the scatter's
+`align` tilts it towards the ground's normal. */
+  "n"?: [number, number, number];
 };
 
 export type TerrainScatterResult = {

@@ -5170,7 +5170,7 @@ pub mod graph {
             .expect("json");
             assert_eq!(
                 side,
-                serde_json::json!({ "model": "pine.fbx", "lods": 3, "cull_m": 300.0 })
+                serde_json::json!({ "model": "pine.fbx", "lods": 3, "cull_m": 300.0, "cast_shadows": true })
             );
             // Navigation: a layer blocked everywhere (the noise's heights are all ≥ 0.5) is one box
             // over the whole world; nav does not cut into tiles.
@@ -5193,9 +5193,27 @@ pub mod graph {
                 "terrain.export_profile",
                 serde_json::json!({ "profile": "unreal", "dir": dir.path().join("t"), "tiles": 2, "nav": { "blocked": "height" } }),
             );
-            assert_eq!(tiled.status, Status::Error);
+            // Tiled: one nav.json per tile, each a single box over its own 315 m.
+            assert_eq!(tiled.status, Status::Ok, "{:?}", tiled.error);
+            for t in ["tile_0_0", "tile_1_0", "tile_0_1", "tile_1_1"] {
+                let nav: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(dir.path().join("t").join(t).join("nav.json"))
+                        .expect("tile nav"),
+                )
+                .expect("json");
+                assert_eq!(nav["extent_m"], serde_json::json!([315.0, 315.0]), "{t}");
+                assert_eq!(nav["boxes"][0]["max_m"][0], 315.0, "{t}");
+            }
+            // Bad nav settings are refused before anything is written.
+            let bad = call(
+                &reg,
+                &ctx,
+                "terrain.export_profile",
+                serde_json::json!({ "profile": "unreal", "dir": dir.path().join("b"), "nav": { "blocked": "height", "max_slope_deg": 0.0 } }),
+            );
+            assert_eq!(bad.status, Status::Error);
             assert!(
-                !dir.path().join("t").exists(),
+                !dir.path().join("b").exists(),
                 "refused before anything is written"
             );
             // A normalised float heightmap is flagged on import.
@@ -6135,6 +6153,11 @@ pub mod terrain {
         /// tree distance; Unreal: the instances' cull distance). Unset leaves the engine's default.
         #[serde(default)]
         pub cull_m: Option<f32>,
+        /// With `engine`: whether the instances cast shadows (unset = the engine's default, yes).
+        /// Off suits grass and pebbles; neither engine offers a per-instance shadow distance
+        /// (Unity: Quality ▸ Shadow Distance; Unreal: the light's, or Virtual Shadow Maps).
+        #[serde(default)]
+        pub cast_shadows: Option<bool>,
         /// Spacing, jitter, seed.
         #[serde(flatten)]
         pub scatter: jd_terrain::ScatterParams,
@@ -7632,22 +7655,39 @@ pub mod terrain {
             Scope::Export,
             |ctx, p| {
                 // Navigation is settled before anything is written (its layer, its box count).
+                // Per file to write: (folder under `dir`, its extent, its boxes) — one for the whole
+                // world, or one per tile in that tile's own frame.
                 let nav_boxes = match &p.nav {
                     Some(nav) => {
-                        if p.tiles.is_some() {
-                            return Err(JdError::invalid("nav", "not cut into tiles yet: export the navigation untiled"));
-                        }
                         if !(nav.max_slope_deg > 0.0 && nav.max_slope_deg <= 90.0 && nav.pad_m >= 0.0 && nav.pad_m.is_finite()) {
                             return Err(JdError::invalid("nav", "max_slope_deg within (0, 90], pad_m ≥ 0"));
                         }
                         let extent = ctx.with_project(|proj| Ok(proj.doc.world.extent_m))?;
                         let height = ctx.with_layer(&p.layer, |hf| Ok(hf.clone()))?;
-                        let boxes = ctx.with_layer(&nav.blocked, |b| jd_terrain::blocked_boxes(b, &height, extent, nav.pad_m))?;
-                        if boxes.len() > 10_000 {
-                            return Err(JdError::invalid("nav", format!("{} boxes: too many volumes for an engine", boxes.len()))
+                        let blocked = ctx.with_layer(&nav.blocked, |b| Ok(b.clone()))?;
+                        let per = match p.tiles {
+                            None => vec![(String::new(), extent, jd_terrain::blocked_boxes(&blocked, &height, extent, nav.pad_m)?)],
+                            Some(n) if (2..=16).contains(&n) && height.width() % n == 0 && height.height() % n == 0 => {
+                                let (tw, th) = (height.width() / n, height.height() / n);
+                                let te = [extent[0] / f64::from(n), extent[1] / f64::from(n)];
+                                let mut v = Vec::new();
+                                for ty in 0..n {
+                                    for tx in 0..n {
+                                        let (b, h) = (blocked.crop(tx * tw, ty * th, tw, th)?, height.crop(tx * tw, ty * th, tw, th)?);
+                                        v.push((format!("tile_{tx}_{ty}"), te, jd_terrain::blocked_boxes(&b, &h, te, nav.pad_m)?));
+                                    }
+                                }
+                                v
+                            }
+                            // The tiled export itself refuses these sizes, with its own message.
+                            Some(_) => Vec::new(),
+                        };
+                        let total: usize = per.iter().map(|(_, _, b)| b.len()).sum();
+                        if total > 10_000 {
+                            return Err(JdError::invalid("nav", format!("{total} boxes: too many volumes for an engine"))
                                 .next("Blur or inflate the blocked mask so it forms fewer, larger regions."));
                         }
-                        Some(boxes)
+                        Some(per)
                     }
                     None => None,
                 };
@@ -7787,11 +7827,16 @@ pub mod terrain {
                         report.notes.push(format!("water layer(s) {} not evaluated: left out of {name} (evaluate the graph, then export again)", water.missing.join(", ")));
                     }
                 }
-                if let (Some(nav), Some(boxes)) = (&p.nav, nav_boxes) {
-                    let doc = serde_json::json!({ "frame": "metres: u east, v north from the south-west corner, z up (absolute, as the heightmap's range)", "extent_m": extent, "max_slope_deg": nav.max_slope_deg, "boxes": boxes });
-                    std::fs::write(dir.join("nav.json"), serde_json::to_vec_pretty(&doc).map_err(|e| JdError::new(ErrorCode::E_INTERNAL, e.to_string()))?)?;
-                    report.files.push("nav.json".to_owned());
-                    report.notes.push(format!("navigation: {} blocked box(es) in nav.json (water, holes, painted); the engine's own navmesh judges slope — {}° here", boxes.len(), nav.max_slope_deg));
+                if let (Some(nav), Some(per)) = (&p.nav, nav_boxes) {
+                    let mut count = 0;
+                    for (sub, ext, boxes) in per {
+                        let doc = serde_json::json!({ "frame": "metres: u east, v north from the south-west corner (of this tile, when tiled), z up (absolute, as the heightmap's range)", "extent_m": ext, "max_slope_deg": nav.max_slope_deg, "boxes": boxes });
+                        let file = if sub.is_empty() { "nav.json".to_owned() } else { format!("{sub}/nav.json") };
+                        std::fs::write(dir.join(&file), serde_json::to_vec_pretty(&doc).map_err(|e| JdError::new(ErrorCode::E_INTERNAL, e.to_string()))?)?;
+                        count += boxes.len();
+                        report.files.push(file);
+                    }
+                    report.notes.push(format!("navigation: {count} blocked box(es) in nav.json (water, holes, painted; one file per tile when tiled); the engine's own navmesh judges slope — {}° here", nav.max_slope_deg));
                 }
                 let warnings = report.notes.iter().map(|n| Warning::new("W_ENGINE_SIZE", n.clone())).collect();
                 ctx.with_project(|proj| crate::geo::write_attribution_txt(proj, &dir).map(|_| ()))?;
@@ -7955,7 +8000,7 @@ pub mod terrain {
                             .transpose()?;
                         let mut side = f.clone().into_os_string();
                         side.push(".jd-scatter.json");
-                        std::fs::write(side, serde_json::to_vec_pretty(&serde_json::json!({ "model": copied, "lods": model_lods, "cull_m": p.cull_m }))?)?;
+                        std::fs::write(side, serde_json::to_vec_pretty(&serde_json::json!({ "model": copied, "lods": model_lods, "cull_m": p.cull_m, "cast_shadows": p.cast_shadows.unwrap_or(true) }))?)?;
                         (bytes, None)
                     }
                     Some(f) => {
@@ -7973,6 +8018,10 @@ pub mod terrain {
                         .then(|| Warning::new("W_EXPORT_LOSS", "`rock` proxies are not written in an engine format: the file holds instances only")),
                     (p.engine.is_none() && p.cull_m.is_some())
                         .then(|| Warning::new("W_EXPORT_LOSS", "`cull_m` is for the engines (`engine`); this file carries no draw distance")),
+                    (p.engine.is_none() && p.cast_shadows.is_some())
+                        .then(|| Warning::new("W_EXPORT_LOSS", "`cast_shadows` is for the engines (`engine`); this file carries no shadow setting")),
+                    (p.engine == Some(jd_terrain::EngineProfile::Unity) && p.scatter.align > 0.0)
+                        .then(|| Warning::new("W_EXPORT_LOSS", "`align` tilts instances, but Unity's terrain trees stand upright: the tilt is listed in the JSON, not applied")),
                 ]
                 .into_iter()
                 .flatten()

@@ -48,8 +48,14 @@ def build(profile):
         v.set_actor_label(f"JD_Nav_{i}")
         v.set_actor_scale3d(unreal.Vector((hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2))
         v.set_area_class(unreal.NavArea_Null)
-    default = unreal.get_default_object(unreal.RecastNavMesh).get_editor_property("agent_max_slope")
-    return {"volumes": len(doc["boxes"]), "max_slope_deg": doc["max_slope_deg"], "agent_max_slope": float(default),
+    # The file's slope on the level's navmesh (RecastNavMesh actors), else on the class default
+    # for this session — Project Settings ▸ Navigation Mesh ▸ Agent Max Slope keeps it.
+    navmeshes = [a for a in acts.get_all_level_actors() if isinstance(a, unreal.RecastNavMesh)]
+    for target in navmeshes or [unreal.get_default_object(unreal.RecastNavMesh)]:
+        target.set_editor_property("agent_max_slope", float(doc["max_slope_deg"]))
+    slope = (navmeshes or [unreal.get_default_object(unreal.RecastNavMesh)])[0].get_editor_property("agent_max_slope")
+    return {"volumes": len(doc["boxes"]), "max_slope_deg": doc["max_slope_deg"], "agent_max_slope": float(slope),
+            "slope_set_on": "level navmesh" if navmeshes else "class default (this session)",
             "landscape_origin_cm": list(origin)}
 
 

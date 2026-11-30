@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -18,9 +19,9 @@ namespace JengaDunia
         [Serializable] class Sidecar { public int[] size_px; public float[] range_m; public bool flip_y; public double[] spacing_m; }
         [Serializable] class MaterialLayer { public string name; public string weightmap; public float[] albedo_srgb; public float roughness; public string detail_albedo; public string detail_normal; public string detail_mask; public float tile_m; public string blend; }
         [Serializable] class Materials { public MaterialLayer[] layers; }
-        [Serializable] class TreeInst { public float x, y, z, nx, nz, yaw_deg, scale; }
+        [Serializable] class TreeInst { public float x, y, z, nx, nz, yaw_deg, scale; public float[] up; }
         [Serializable] class Trees { public int count; public TreeInst[] instances; }
-        [Serializable] class TreeSide { public string model; public int lods; public float cull_m; }
+        [Serializable] class TreeSide { public string model; public int lods; public float cull_m; public bool cast_shadows = true; }
         [Serializable] class NavBox { public float[] min_m; public float[] max_m; }
         [Serializable] class NavDoc { public float max_slope_deg; public NavBox[] boxes; }
         [Serializable] class CaveEntrance { public float u, v, z; public string kind; public bool underwater; }
@@ -28,7 +29,7 @@ namespace JengaDunia
         [Serializable] class WaterDoc { public float[] probe; public string[] layers; }
         [Serializable] class Report
         {
-            public string unity, dir; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
+            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
         }
 
@@ -48,9 +49,38 @@ namespace JengaDunia
                 report.warnings.Add("nav.json: the AI Navigation package (com.unity.ai.navigation) is not installed — no NavMeshModifierVolumes placed");
                 return;
             }
-            report.nav_agent_slope = UnityEngine.AI.NavMesh.GetSettingsByIndex(0).agentSlope;
-            if (Mathf.Abs(report.nav_agent_slope - doc.max_slope_deg) > 1.5f)
-                report.warnings.Add($"nav.json asks for {doc.max_slope_deg}° slopes; the default agent climbs {report.nav_agent_slope}° (Navigation ▸ Agents)");
+            // The file's slope as an agent type of its own (the default agent's other sizes), which the
+            // surface builds for — the project's default agent is left alone.
+            // CreateSettings hands back a copy of a new entry (the default agent's sizes): its slope
+            // is written into the project's agent list (ProjectSettings/NavMeshAreas.asset).
+            // One "Jenga Dunia" agent type, reused by later imports.
+            var navAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/NavMeshAreas.asset");
+            if (navAssets.Length == 0) throw new Exception("ProjectSettings/NavMeshAreas.asset cannot be loaded: no agent type for nav.json's slope");
+            var project = new SerializedObject(navAssets[0]);
+            var names = project.FindProperty("m_SettingNames");
+            var list = project.FindProperty("m_Settings");
+            var agentTypeID = -1;
+            for (var i = 0; names != null && i < names.arraySize && i < list.arraySize; i++)
+                if (names.GetArrayElementAtIndex(i).stringValue == "Jenga Dunia")
+                    agentTypeID = list.GetArrayElementAtIndex(i).FindPropertyRelative("agentTypeID").intValue;
+            if (agentTypeID < 0)
+            {
+                agentTypeID = UnityEngine.AI.NavMesh.CreateSettings().agentTypeID;
+                project.Update();
+                names = project.FindProperty("m_SettingNames");
+                list = project.FindProperty("m_Settings");
+            }
+            for (var i = 0; i < list.arraySize; i++)
+            {
+                var entry = list.GetArrayElementAtIndex(i);
+                if (entry.FindPropertyRelative("agentTypeID").intValue != agentTypeID) continue;
+                entry.FindPropertyRelative("agentSlope").floatValue = doc.max_slope_deg;
+                // The names list can trail the settings list: grow it so the name sticks.
+                while (names != null && names.arraySize <= i) names.InsertArrayElementAtIndex(names.arraySize);
+                if (names != null) names.GetArrayElementAtIndex(i).stringValue = "Jenga Dunia";
+            }
+            project.ApplyModifiedPropertiesWithoutUndo();
+            report.nav_agent_types = UnityEngine.AI.NavMesh.GetSettingsCount();
             // The probes: the centres of boxes at least 4 m across (a narrow strip's navmesh edge can
             // sit within reach of its centre), on the ground. Before the volumes they should be on
             // the navmesh (the control); after, none.
@@ -63,6 +93,8 @@ namespace JengaDunia
             }
             int OnMesh() { var n = 0; foreach (var q in probes) if (UnityEngine.AI.NavMesh.SamplePosition(q, out _, 0.25f, UnityEngine.AI.NavMesh.AllAreas)) n++; return n; }
             var surface = terrain.AddComponent(surfaceType);
+            surfaceType.GetProperty("agentTypeID").SetValue(surface, agentTypeID);
+            report.nav_agent_slope = UnityEngine.AI.NavMesh.GetSettingsByID((int)surfaceType.GetProperty("agentTypeID").GetValue(surface)).agentSlope;
             surfaceType.GetMethod("BuildNavMesh").Invoke(surface, null);
             report.nav_probes = probes.Count;
             report.nav_probes_open_before = OnMesh();
@@ -365,6 +397,18 @@ namespace JengaDunia
                         prefab = PrefabUtility.SaveAsPrefabAsset(proto, "Assets/JengaDunia/tree.prefab");
                         UnityEngine.Object.DestroyImmediate(proto);
                     }
+                    // Shadows off (grass, pebbles): a prefab of the model with its renderers set not to cast.
+                    if (scatterSide != null && !scatterSide.cast_shadows)
+                    {
+                        var copy = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                        foreach (var rend in copy.GetComponentsInChildren<Renderer>())
+                            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        prefab = PrefabUtility.SaveAsPrefabAsset(copy, "Assets/JengaDunia/tree.noshadow.prefab");
+                        UnityEngine.Object.DestroyImmediate(copy);
+                    }
+                    report.tree_casts_shadows = prefab.GetComponentsInChildren<Renderer>().Any(rend => rend.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off);
+                    if (trees.instances.Any(t => t.up != null && t.up.Length == 3 && t.up[1] < 0.9999985f))
+                        report.warnings.Add("trees_unity.json tilts instances (align): Unity's terrain trees stand upright, so the tilt is not applied");
                     data.treePrototypes = new[] { new TreePrototype { prefab = prefab } };
                     var inst = new List<TreeInstance>();
                     foreach (var t in trees.instances)
