@@ -14,6 +14,7 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained (merged into zbus 6) via accesskit_unix; no upgrade yet" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained (merged into zbus 6) via accesskit_unix; no upgrade yet" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained (merged into zbus 6) via accesskit_unix; no upgrade yet" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no safe upgrade: pulled by schemars 1.2 and rmcp 3.12 (latest); drop when they move off it" },
 ]
 
 [licenses]
