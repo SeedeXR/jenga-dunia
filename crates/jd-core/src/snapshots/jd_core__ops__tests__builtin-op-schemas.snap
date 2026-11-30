@@ -17408,6 +17408,92 @@ expression: list
     }
   },
   {
+    "id": "textures.palette",
+    "description": "The dominant colours of a photograph, dark to light (k-means, deterministic) — Gaea's Synth: with `layer`, also one material row per colour on its own height band of that layer, ready for project.set_look, so the terrain takes the photo's colours",
+    "scope": "project-read",
+    "request_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "TexturesPalette",
+      "description": "`textures.palette` params.",
+      "type": "object",
+      "properties": {
+        "image": {
+          "description": "The photograph (project assets/ or absolute).",
+          "type": "string"
+        },
+        "colors": {
+          "description": "How many colours (2..=16).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 6
+        },
+        "layer": {
+          "description": "The height layer whose range the suggested material rows divide (unset = no rows).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "image"
+      ]
+    },
+    "result_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Palette",
+      "description": "`textures.palette` result.",
+      "type": "object",
+      "properties": {
+        "stops": {
+          "description": "The colours dark to light: sRGB 0..1 and the share of the photo each covers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaletteStop"
+          }
+        },
+        "materials": {
+          "description": "With `layer`: one material row per colour on its own height band (low = dark), ready\nfor `project.set_look {materials}` — a terrain coloured like the photograph.",
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "stops"
+      ],
+      "$defs": {
+        "PaletteStop": {
+          "description": "One colour of a palette.",
+          "type": "object",
+          "properties": {
+            "srgb": {
+              "description": "sRGB 0..1.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "share": {
+              "description": "Share of the photo's pixels, 0..1.",
+              "type": "number",
+              "format": "float"
+            }
+          },
+          "required": [
+            "srgb",
+            "share"
+          ]
+        }
+      }
+    }
+  },
+  {
     "id": "timeline.export",
     "description": "Evaluate the graph at evenly spaced timeline positions and write one heightmap per frame (keyframed parameters animate; the project's own time is untouched)",
     "scope": "export",

@@ -237,6 +237,64 @@
     }
   },
   {
+    "kind": "jd.analysis.sunlight@1",
+    "description": "Sunlight over a period relative to flat open ground at the latitude (1 = as much; above 1 on slopes facing the sun, 0 in permanent shadow) — the sun every 15° of hour angle on days spread over `days` from `day_start`, its position from `latitude_deg` (Cooper's declination), terrain within `reach_m` casting shade in 16 directions (Gaea's Sunlight): snow that lingers on shaded slopes, vegetation that wants the sun",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "SunlightParams",
+      "type": "object",
+      "properties": {
+        "latitude_deg": {
+          "description": "Latitude, degrees (north positive).",
+          "type": "number",
+          "format": "float",
+          "default": 45.0
+        },
+        "north_deg": {
+          "description": "The map's north as a clockwise angle from up (0 = up is north).",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "day_start": {
+          "description": "First day of the period (1 = 1 January).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 1
+        },
+        "days": {
+          "description": "Length of the period, days (365 = the year; 90 from day 172 = a northern summer).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 365
+        },
+        "reach_m": {
+          "description": "How far the horizon is searched for shading terrain, metres (0 = 100 cells).",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "kind": "jd.biome.classify@1",
     "description": "Classify every cell into a biome by ordered rules on height, slope (0..1), wetness (0..1) and an optional `mask` field (e.g. `lakes` depth → salt crust); outputs the class id map (1-based rule index, 0 = none)",
     "inputs": [
@@ -1973,6 +2031,45 @@
     }
   },
   {
+    "kind": "jd.filter.heal@1",
+    "description": "Undo the terraces of 8-bit or coarsely quantised heights (Gaea's Heal): smooth, then hold every sample inside its own quantisation bin (± `step_m` / 2, detected from the data when 0), `iterations` times — as smooth as the data allows, never contradicting it. For old 8-bit heightmaps before erosion or export",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "HealParams",
+      "type": "object",
+      "properties": {
+        "step_m": {
+          "description": "The quantisation step, metres (0 = detect it from the data).",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "iterations": {
+          "description": "Smoothing passes (1..=500).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 60
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "kind": "jd.filter.inflate@1",
     "description": "Morphological inflate / deflate: each cell takes the highest (or lowest) value within `radius` pixels — grows or shrinks masks and landforms, closes pits or thins ridges (World Creator's Inflate / Expand and Shrink; tile-local, radius ≤ world.halo)",
     "inputs": [
@@ -2026,6 +2123,91 @@
           ]
         }
       }
+    }
+  },
+  {
+    "kind": "jd.filter.match@1",
+    "description": "Remap the heights onto the `reference` field's (Gaea's Match, World Machine's Mimic): `histogram` gives the reference's whole height distribution, keeping the input's shapes in order; `range` stretches onto its min and max — a generated insert that must sit in a real DEM, a noise field given a real landscape's hypsometry",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      },
+      {
+        "name": "reference",
+        "ty": "heightfield",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "MatchParams",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "`histogram` (the reference's whole height distribution) or `range` (its min and max only).",
+          "$ref": "#/$defs/MatchMode",
+          "default": "histogram"
+        }
+      },
+      "additionalProperties": false,
+      "$defs": {
+        "MatchMode": {
+          "description": "How [`match_reference`] maps heights onto the reference's.",
+          "oneOf": [
+            {
+              "description": "Quantile mapping: each height takes the reference height at the same rank, so the result\nhas the reference's whole distribution (its hypsometry) and keeps its own shapes' order.",
+              "type": "string",
+              "const": "histogram"
+            },
+            {
+              "description": "Linear: the field's range stretched onto the reference's.",
+              "type": "string",
+              "const": "range"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "jd.filter.seamless@1",
+    "description": "Make the field tile: blended with itself shifted by half its size, weighted by a window that is 0 at the edges and 1 inside `blend` × half the size, so the far edge continues into the near one (Gaea's Seamless) — repeating backdrops and tiled worlds",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "SeamlessParams",
+      "type": "object",
+      "properties": {
+        "blend": {
+          "description": "Share of half the field over which the edges blend into the shifted copy, (0, 1].",
+          "type": "number",
+          "format": "float",
+          "default": 0.5
+        }
+      },
+      "additionalProperties": false
     }
   },
   {
@@ -4117,6 +4299,164 @@
               "description": "A square of half-width `radius_m` (grid selections).",
               "type": "string",
               "const": "square"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "jd.shape.bomber@1",
+    "description": "Scatter many copies of one shape over the terrain (Gaea's Bomber, World Machine's scatter): `count` at seeded random spots (or a jittered `grid`), each with its own size from `size_m`, height above the ground under it from `height_m` and a random rotation, combined by `op` — the primitive `shape` (dome, cone, plateau, ramp, crater), or the optional `stamp` field (any layer: its own range normalised); the optional `mask` (0..1) thins them where it is low. Dune fields, boulder fields, crater fields, hummocks",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      },
+      {
+        "name": "stamp",
+        "ty": "heightfield",
+        "required": false
+      },
+      {
+        "name": "mask",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "BomberParams",
+      "description": "Many copies of one shape (Gaea's Bomber, World Machine's scatter): `count` placements at seeded\nrandom spots (or a jittered grid), each with its own size, height and rotation from the ranges.",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "description": "The shape when no stamp field is given.",
+          "$ref": "#/$defs/Primitive",
+          "default": "dome"
+        },
+        "count": {
+          "description": "How many to place (1..=5000); fewer land where a density mask is low.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "size_m": {
+          "description": "Footprint diameter range, metres `[min, max]`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "height_m": {
+          "description": "Height range, metres `[min, max]` (negative digs).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rotate": {
+          "description": "Random rotation of each copy (else all face north).",
+          "type": "boolean",
+          "default": true
+        },
+        "grid": {
+          "description": "A jittered grid instead of independent random spots (even coverage).",
+          "type": "boolean",
+          "default": false
+        },
+        "falloff": {
+          "description": "Soft edge as a share of each copy's radius (0..1).",
+          "type": "number",
+          "format": "float",
+          "default": 0.30000001192092896
+        },
+        "op": {
+          "description": "Combination with the terrain (default `add`; `max` for dunes that do not pile up).",
+          "$ref": "#/$defs/PlaceOp",
+          "default": "add"
+        },
+        "seed": {
+          "description": "Seed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "size_m",
+        "height_m"
+      ],
+      "$defs": {
+        "Primitive": {
+          "description": "The primitive shapes.",
+          "oneOf": [
+            {
+              "description": "Linear cone: 1 at the centre, 0 at the edge.",
+              "type": "string",
+              "const": "cone"
+            },
+            {
+              "description": "Rounded dome (half a cosine).",
+              "type": "string",
+              "const": "dome"
+            },
+            {
+              "description": "Flat top of `plateau` × radius, then a cosine slope to the edge.",
+              "type": "string",
+              "const": "plateau"
+            },
+            {
+              "description": "Ramp from 0 at the south edge to 1 at the north edge (rotate for other directions).",
+              "type": "string",
+              "const": "ramp"
+            },
+            {
+              "description": "Crater: a raised rim at `rim` × radius, a bowl down to `floor` inside, fading outside.",
+              "type": "string",
+              "const": "crater"
+            }
+          ]
+        },
+        "PlaceOp": {
+          "description": "How a placed shape meets the terrain.",
+          "oneOf": [
+            {
+              "description": "Add the shape's height to the terrain.",
+              "type": "string",
+              "const": "add"
+            },
+            {
+              "description": "Keep the higher: the shape rises out of the terrain.",
+              "type": "string",
+              "const": "max"
+            },
+            {
+              "description": "Keep the lower: the shape is carved into the terrain.",
+              "type": "string",
+              "const": "min"
+            },
+            {
+              "description": "Replace the terrain with the shape's height.",
+              "type": "string",
+              "const": "lerp"
             }
           ]
         }

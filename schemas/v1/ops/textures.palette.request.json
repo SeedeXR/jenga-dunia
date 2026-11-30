@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TexturesPalette",
+  "description": "`textures.palette` params.",
+  "type": "object",
+  "properties": {
+    "image": {
+      "description": "The photograph (project assets/ or absolute).",
+      "type": "string"
+    },
+    "colors": {
+      "description": "How many colours (2..=16).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "default": 6
+    },
+    "layer": {
+      "description": "The height layer whose range the suggested material rows divide (unset = no rows).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "image"
+  ]
+}

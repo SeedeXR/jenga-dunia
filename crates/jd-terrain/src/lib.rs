@@ -14,7 +14,7 @@ pub mod coastal;
 pub mod debris;
 pub mod decimate;
 pub mod detail;
-pub use detail::{Packs, TextureFiles, TextureSet, Tiling};
+pub use detail::{Packs, TextureFiles, TextureSet, Tiling, palette, palette_file};
 mod dist;
 pub mod droplet;
 pub mod export;
@@ -91,8 +91,9 @@ pub use karst::{KarstParams, Sinkhole, SinkholeProfile, karst_sinkholes};
 pub use landform::{Fingerprint, GEOMORPHON_NAMES, SlopeStats, fingerprint, geomorphons};
 pub use lava::{LavaParams, LavaResult, LavaVent, lava_flow};
 pub use masks::{
-    NavBox, Pattern, Rule, TerrainAction, aspect_mask, blocked_boxes, edge_fade, occlusion_mask,
-    pattern_mask, rule_mask, terrain_action, walkable, wet_ground,
+    MatchMode, NavBox, Pattern, Rule, TerrainAction, aspect_mask, blocked_boxes, edge_fade, heal,
+    insolation, match_reference, occlusion_mask, pattern_mask, rule_mask, seamless, terrain_action,
+    walkable, wet_ground,
 };
 pub use mesh::{
     BakedMaps, Blend, GridMesh, MaterialLayer, MeshExportReport, MeshTopology, auto_step,
@@ -132,8 +133,8 @@ pub use sky::{HdriPreview, Sky, SkyParams, bake_sky_hdri, load_hdri_preview, sky
 pub use snowpack::{SnowpackParams, snowpack};
 pub use spline::{SplineMode, SplineParams, apply_spline};
 pub use stamp::{
-    PlaceOp, Placement, PolygonParams, Primitive, PrimitiveParams, place_polygon, place_primitive,
-    place_stamp,
+    BomberParams, PlaceOp, Placement, PolygonParams, Primitive, PrimitiveParams, bomb_placements,
+    place_polygon, place_primitive, place_primitive_into, place_stamp, place_stamp_into,
 };
 pub use strata::{StrataParams, strata_hardness};
 pub use water::{FallSheet, FlowMap, MANNING_N, fall_sheets, flow_map, water_surface};

@@ -154,6 +154,20 @@ fn place_with(
     boxed: bool,
     sample: &(dyn Fn(f32, f32) -> Option<f32> + Sync),
 ) -> JdResult<Heightfield> {
+    let mut out = h.clone();
+    place_into(&mut out, spacing_m, place, boxed, sample)?;
+    Ok(out)
+}
+
+/// [`place_with`] onto `out` in place, touching only the cells under the footprint (its rotated
+/// bounding circle) — what lets a bomber set thousands of copies without a pass over the world each.
+fn place_into(
+    out: &mut Heightfield,
+    spacing_m: [f32; 2],
+    place: &Placement,
+    boxed: bool,
+    sample: &(dyn Fn(f32, f32) -> Option<f32> + Sync),
+) -> JdResult<()> {
     place.validate()?;
     if !spacing_m.iter().all(|s| *s > 0.0 && s.is_finite()) {
         return Err(JdError::invalid(
@@ -167,9 +181,7 @@ fn place_with(
     let (sr, cr) = (rot.sin(), rot.cos());
     let [lo, hi] = place.height_range_m;
     let fall = place.falloff_m;
-    let mut out = h.clone();
-    out.fill_with(|x, y| {
-        let v0 = h.get(x, y);
+    let value = |x: u32, y: u32, v0: f32| -> f32 {
         let (u, v) = (
             (x as f32 + 0.5) * spacing_m[0] - cu,
             (y as f32 + 0.5) * spacing_m[1] - cv,
@@ -198,8 +210,24 @@ fn place_with(
             PlaceOp::Lerp => target,
         };
         v0 + (blended - v0) * w
-    });
-    Ok(out)
+    };
+    let r = hw.hypot(hd);
+    let span = |c: f32, sp: f32, n: u32| {
+        let lo = (((c - r) / sp) - 1.0).floor().max(0.0) as u32;
+        let hi = ((((c + r) / sp) + 1.0).ceil().max(0.0) as u32).min(n.saturating_sub(1));
+        (lo, hi)
+    };
+    let ((x0, x1), (y0, y1)) = (
+        span(cu, spacing_m[0], out.width()),
+        span(cv, spacing_m[1], out.height()),
+    );
+    for y in y0..=y1.min(out.height().saturating_sub(1)) {
+        for x in x0..=x1 {
+            let v0 = out.get(x, y);
+            out.set(x, y, value(x, y, v0));
+        }
+    }
+    Ok(())
 }
 
 /// A polygon layer: a closed outline in layer metres set to one height.
@@ -343,16 +371,33 @@ pub fn place_primitive(
     )
 }
 
-/// Place a stamp: `data` is a `w × h` grid (row 0 = south) whose values are normalised to 0..1
-/// over the stamp's own range, sampled bilinearly across the footprint.
-pub fn place_stamp(
-    h: &Heightfield,
+/// [`place_primitive`] onto `h` in place, touching only its footprint.
+pub fn place_primitive_into(
+    h: &mut Heightfield,
     spacing_m: [f32; 2],
-    place: &Placement,
+    p: &PrimitiveParams,
+) -> JdResult<()> {
+    if !(0.0..=1.0).contains(&p.ratio) || !(-1.0..=1.0).contains(&p.floor) {
+        return Err(JdError::invalid(
+            "ratio",
+            "ratio must be within 0..=1 and floor within -1..=1",
+        ));
+    }
+    place_into(
+        h,
+        spacing_m,
+        &p.place,
+        matches!(p.shape, Primitive::Ramp),
+        &|x, y| primitive_at(p, x, y),
+    )
+}
+
+/// The bilinear 0..1 sampler of a stamp grid (its own range normalised).
+fn place_stamp_sampler(
     data: &[f32],
     w: u32,
     hh: u32,
-) -> JdResult<Heightfield> {
+) -> JdResult<impl Fn(f32, f32) -> Option<f32> + Sync + '_> {
     if data.len() != (w * hh) as usize || w < 2 || hh < 2 {
         return Err(JdError::invalid(
             "stamp",
@@ -368,7 +413,7 @@ pub fn place_stamp(
     if !(lo.is_finite() && hi > lo) {
         return Err(JdError::invalid("stamp", "needs varying finite samples"));
     }
-    let norm = |v: f32| {
+    let norm = move |v: f32| {
         if v.is_finite() {
             (v - lo) / (hi - lo)
         } else {
@@ -391,12 +436,199 @@ pub fn place_stamp(
         let b = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
         Some(a + (b - a) * ty)
     };
+    Ok(sample)
+}
+
+/// Place a stamp: `data` is a `w × h` grid (row 0 = south) whose values are normalised to 0..1
+/// over the stamp's own range, sampled bilinearly across the footprint.
+pub fn place_stamp(
+    h: &Heightfield,
+    spacing_m: [f32; 2],
+    place: &Placement,
+    data: &[f32],
+    w: u32,
+    hh: u32,
+) -> JdResult<Heightfield> {
+    let sample = place_stamp_sampler(data, w, hh)?;
     place_with(h, spacing_m, place, true, &sample)
+}
+
+/// [`place_stamp`] onto `h` in place, touching only its footprint.
+pub fn place_stamp_into(
+    h: &mut Heightfield,
+    spacing_m: [f32; 2],
+    place: &Placement,
+    data: &[f32],
+    w: u32,
+    hh: u32,
+) -> JdResult<()> {
+    let stamped = place_stamp_sampler(data, w, hh)?;
+    place_into(h, spacing_m, place, true, &stamped)
+}
+
+/// Many copies of one shape (Gaea's Bomber, World Machine's scatter): `count` placements at seeded
+/// random spots (or a jittered grid), each with its own size, height and rotation from the ranges.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BomberParams {
+    /// The shape when no stamp field is given.
+    #[serde(default = "d_bomb_shape")]
+    pub shape: Primitive,
+    /// How many to place (1..=5000); fewer land where a density mask is low.
+    pub count: u32,
+    /// Footprint diameter range, metres `[min, max]`.
+    pub size_m: [f32; 2],
+    /// Height range, metres `[min, max]` (negative digs).
+    pub height_m: [f32; 2],
+    /// Random rotation of each copy (else all face north).
+    #[serde(default = "yes")]
+    pub rotate: bool,
+    /// A jittered grid instead of independent random spots (even coverage).
+    #[serde(default)]
+    pub grid: bool,
+    /// Soft edge as a share of each copy's radius (0..1).
+    #[serde(default = "d_bomb_falloff")]
+    pub falloff: f32,
+    /// Combination with the terrain (default `add`; `max` for dunes that do not pile up).
+    #[serde(default)]
+    pub op: PlaceOp,
+    /// Seed.
+    #[serde(default)]
+    pub seed: u64,
+}
+fn d_bomb_shape() -> Primitive {
+    Primitive::Dome
+}
+fn d_bomb_falloff() -> f32 {
+    0.3
+}
+fn yes() -> bool {
+    true
+}
+
+/// The placements [`BomberParams`] makes over an `extent_m` world, thinned by `density` (0..1 at
+/// each spot, as a scatter's mask). Deterministic by seed.
+pub fn bomb_placements(
+    p: &BomberParams,
+    extent_m: [f64; 2],
+    density: Option<&dyn Fn(f32, f32) -> f32>,
+) -> JdResult<Vec<Placement>> {
+    let ordered = |r: [f32; 2]| r[0].is_finite() && r[1].is_finite() && r[0] <= r[1];
+    if !(1..=5000).contains(&p.count)
+        || !ordered(p.size_m)
+        || p.size_m[0] <= 0.0
+        || !ordered(p.height_m)
+        || !(0.0..=1.0).contains(&p.falloff)
+    {
+        return Err(JdError::invalid(
+            "bomber",
+            "count 1..=5000, size_m and height_m [min ≤ max] (sizes > 0), falloff 0..=1",
+        ));
+    }
+    let mut state = p.seed ^ 0x9E37_79B9_7F4A_7C15;
+    let mut rnd = move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let (ex, ey) = (extent_m[0] as f32, extent_m[1] as f32);
+    // Grid: `side` columns and as many rows as the count needs, spread over the whole world.
+    let side = (p.count as f32).sqrt().ceil() as u32;
+    let rows = p.count.div_ceil(side);
+    let mut out = Vec::new();
+    for k in 0..p.count {
+        let (u, v) = if p.grid {
+            let (i, j) = (k % side, k / side);
+            (
+                (i as f32 + 0.25 + 0.5 * rnd()) * ex / side as f32,
+                (j as f32 + 0.25 + 0.5 * rnd()) * ey / rows as f32,
+            )
+        } else {
+            (rnd() * ex, rnd() * ey)
+        };
+        let (keep, s, hgt, rot) = (rnd(), rnd(), rnd(), rnd());
+        if density.is_some_and(|d| keep >= d(u, v).clamp(0.0, 1.0)) {
+            continue;
+        }
+        let size = p.size_m[0] + (p.size_m[1] - p.size_m[0]) * s;
+        out.push(Placement {
+            center_m: [u, v],
+            size_m: [size, size],
+            rotation_deg: if p.rotate { rot * 360.0 } else { 0.0 },
+            height_range_m: [0.0, p.height_m[0] + (p.height_m[1] - p.height_m[0]) * hgt],
+            falloff_m: p.falloff * size / 2.0,
+            op: p.op,
+            opacity: 1.0,
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bomber_scatters_seeded_copies_within_their_ranges_and_a_mask_thins_them() {
+        let p = BomberParams {
+            shape: Primitive::Dome,
+            count: 400,
+            size_m: [20.0, 60.0],
+            height_m: [2.0, 8.0],
+            rotate: true,
+            grid: false,
+            falloff: 0.3,
+            op: PlaceOp::Max,
+            seed: 7,
+        };
+        let all = bomb_placements(&p, [1000.0, 1000.0], None).expect("bomb");
+        assert_eq!(all.len(), 400);
+        assert!(all.iter().all(|q| (20.0..=60.0).contains(&q.size_m[0])
+            && (2.0..=8.0).contains(&q.height_range_m[1])
+            && (0.0..1000.0).contains(&q.center_m[0])));
+        assert_eq!(
+            all,
+            bomb_placements(&p, [1000.0, 1000.0], None).expect("again"),
+            "seeded"
+        );
+        // A mask of 1 on the west half, 0 on the east: copies only in the west, about half.
+        let west = |u: f32, _: f32| if u < 500.0 { 1.0 } else { 0.0 };
+        let thin = bomb_placements(&p, [1000.0, 1000.0], Some(&west)).expect("thin");
+        assert!(
+            thin.iter().all(|q| q.center_m[0] < 500.0) && (150..=250).contains(&thin.len()),
+            "{}",
+            thin.len()
+        );
+        // A grid covers evenly: every 100 m cell of a 2×2 split holds a quarter.
+        let grid = bomb_placements(
+            &BomberParams {
+                grid: true,
+                count: 100,
+                ..p.clone()
+            },
+            [1000.0, 1000.0],
+            None,
+        )
+        .expect("grid");
+        let sw = grid
+            .iter()
+            .filter(|q| q.center_m[0] < 500.0 && q.center_m[1] < 500.0)
+            .count();
+        assert_eq!(sw, 25);
+        assert!(
+            bomb_placements(
+                &BomberParams {
+                    size_m: [5.0, 1.0],
+                    ..p
+                },
+                [1000.0, 1000.0],
+                None
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn a_polygon_flattens_its_inside_and_fades_outside() {

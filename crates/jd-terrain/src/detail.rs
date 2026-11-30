@@ -522,9 +522,97 @@ pub fn relief_at_world(d: &Detail, x_m: f64, z_m: f64) -> (f32, f32, f32) {
     (r, du, dv)
 }
 
+/// [`palette`] of an image file (any format the `image` crate reads).
+pub fn palette_file(path: &std::path::Path, k: usize) -> JdResult<Vec<([f32; 3], f32)>> {
+    let img = image::open(path).map_err(|e| {
+        JdError::new(
+            jd_types::ErrorCode::E_FORMAT_CORRUPT,
+            format!("image {}: {e}", path.display()),
+        )
+    })?;
+    palette(&img.into_rgb8(), k)
+}
+
+/// The `k` dominant colours of an image, dark to light (sRGB 0..1) — a palette from a photograph
+/// (Gaea's Synth): k-means on a downsampled copy (≤ 128 px a side), seeded at the image's
+/// luminance quantiles so the result is the same every time. Returns `(colour, share of pixels)`.
+pub fn palette(img: &image::RgbImage, k: usize) -> JdResult<Vec<([f32; 3], f32)>> {
+    if !(2..=16).contains(&k) || img.width() == 0 || img.height() == 0 {
+        return Err(JdError::invalid(
+            "colors",
+            "2..=16 colours from a non-empty image",
+        ));
+    }
+    let small = image::imageops::thumbnail(img, img.width().min(128), img.height().min(128));
+    let px: Vec<[f32; 3]> = small
+        .pixels()
+        .map(|p| p.0.map(|c| f32::from(c) / 255.0))
+        .collect();
+    let lum = |c: &[f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let mut by_lum = px.clone();
+    by_lum.sort_by(|a, b| lum(a).total_cmp(&lum(b)));
+    let mut centres: Vec<[f32; 3]> = (0..k)
+        .map(|i| by_lum[((2 * i + 1) * by_lum.len()) / (2 * k)])
+        .collect();
+    let mut count = vec![0usize; k];
+    for _ in 0..20 {
+        let mut sum = vec![[0.0f32; 3]; k];
+        count.iter_mut().for_each(|c| *c = 0);
+        for p in &px {
+            let d = |c: &[f32; 3]| (0..3).map(|j| (p[j] - c[j]).powi(2)).sum::<f32>();
+            let best = (0..k)
+                .min_by(|&a, &b| d(&centres[a]).total_cmp(&d(&centres[b])))
+                .unwrap_or(0);
+            count[best] += 1;
+            for j in 0..3 {
+                sum[best][j] += p[j];
+            }
+        }
+        for i in 0..k {
+            if count[i] > 0 {
+                centres[i] = sum[i].map(|v| v / count[i] as f32);
+            }
+        }
+    }
+    let mut out: Vec<([f32; 3], f32)> = centres
+        .into_iter()
+        .zip(count)
+        .filter(|(_, n)| *n > 0)
+        .map(|(c, n)| (c, n as f32 / px.len() as f32))
+        .collect();
+    out.sort_by(|a, b| lum(&a.0).total_cmp(&lum(&b.0)));
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_palette_finds_a_photos_dominant_colours_dark_to_light() {
+        // A third dark green, two thirds sandy: two colours, in that order and share.
+        let img = image::RgbImage::from_fn(90, 30, |x, _| {
+            if x < 30 {
+                image::Rgb([40, 80, 30])
+            } else {
+                image::Rgb([210, 180, 130])
+            }
+        });
+        let p = palette(&img, 2).expect("palette");
+        assert_eq!(p.len(), 2);
+        let close = |a: [f32; 3], b: [u8; 3]| {
+            a.iter()
+                .zip(b)
+                .all(|(x, y)| (x * 255.0 - f32::from(y)).abs() < 3.0)
+        };
+        assert!(
+            close(p[0].0, [40, 80, 30]) && close(p[1].0, [210, 180, 130]),
+            "{p:?}"
+        );
+        assert!((p[0].1 - 1.0 / 3.0).abs() < 0.03, "{}", p[0].1);
+        assert_eq!(palette(&img, 2).expect("again"), p, "deterministic");
+        assert!(palette(&img, 1).is_err());
+    }
 
     #[test]
     fn a_texture_set_samples_by_world_position_and_exports_a_tile() {

@@ -2412,6 +2412,30 @@ export type TexturesPackResult = {
   "px": number;
 };
 
+export type TexturesPaletteRequest = {
+  /** The photograph (project assets/ or absolute). */
+  "image": string;
+  /** How many colours (2..=16). */
+  "colors"?: number;
+  /** The height layer whose range the suggested material rows divide (unset = no rows). */
+  "layer"?: string | null;
+};
+
+export type PaletteStop = {
+  /** sRGB 0..1. */
+  "srgb": [number, number, number];
+  /** Share of the photo's pixels, 0..1. */
+  "share": number;
+};
+
+export type TexturesPaletteResult = {
+  /** The colours dark to light: sRGB 0..1 and the share of the photo each covers. */
+  "stops": PaletteStop[];
+  /** With `layer`: one material row per colour on its own height band (low = dark), ready
+for `project.set_look {materials}` — a terrain coloured like the photograph. */
+  "materials"?: unknown[];
+};
+
 export type TimelineExportRequest = {
   /** The output node's layer to write, one file per frame. */
   "layer"?: string;
@@ -2582,6 +2606,19 @@ export type NodeParams_jd_analysis_occlusion_1 = {
 export type NodeParams_jd_analysis_slope_1 = {
   /** Slope that maps to 1.0 in the mask (degrees, (0, 90]). */
   "max_deg"?: number;
+};
+
+export type NodeParams_jd_analysis_sunlight_1 = {
+  /** Latitude, degrees (north positive). */
+  "latitude_deg"?: number;
+  /** The map's north as a clockwise angle from up (0 = up is north). */
+  "north_deg"?: number;
+  /** First day of the period (1 = 1 January). */
+  "day_start"?: number;
+  /** Length of the period, days (365 = the year; 90 from day 172 = a northern summer). */
+  "days"?: number;
+  /** How far the horizon is searched for shading terrain, metres (0 = 100 cells). */
+  "reach_m"?: number;
 };
 
 export type BiomeRule = {
@@ -2941,6 +2978,13 @@ export type NodeParams_jd_filter_edge_fade_1 = {
   "edge_m"?: number;
 };
 
+export type NodeParams_jd_filter_heal_1 = {
+  /** The quantisation step, metres (0 = detect it from the data). */
+  "step_m"?: number;
+  /** Smoothing passes (1..=500). */
+  "iterations"?: number;
+};
+
 export type MorphMode = "inflate" | "deflate";
 
 export type NodeParams_jd_filter_inflate_1 = {
@@ -2948,6 +2992,18 @@ export type NodeParams_jd_filter_inflate_1 = {
   "mode": MorphMode;
   /** Window radius in pixels (1..=4; must not exceed the world's tile halo). */
   "radius"?: number;
+};
+
+export type MatchMode = "histogram" | "range";
+
+export type NodeParams_jd_filter_match_1 = {
+  /** `histogram` (the reference's whole height distribution) or `range` (its min and max only). */
+  "mode"?: MatchMode;
+};
+
+export type NodeParams_jd_filter_seamless_1 = {
+  /** Share of half the field over which the edges blend into the shifted copy, (0, 1]. */
+  "blend"?: number;
 };
 
 export type NodeParams_jd_filter_terrace_1 = {
@@ -3342,7 +3398,30 @@ export type NodeParams_jd_sculpt_transforms_1 = {
   "ops"?: RegionTransform[];
 };
 
+export type Primitive = "cone" | "dome" | "plateau" | "ramp" | "crater";
+
 export type PlaceOp = "add" | "max" | "min" | "lerp";
+
+export type NodeParams_jd_shape_bomber_1 = {
+  /** The shape when no stamp field is given. */
+  "shape"?: Primitive;
+  /** How many to place (1..=5000); fewer land where a density mask is low. */
+  "count": number;
+  /** Footprint diameter range, metres `[min, max]`. */
+  "size_m": [number, number];
+  /** Height range, metres `[min, max]` (negative digs). */
+  "height_m": [number, number];
+  /** Random rotation of each copy (else all face north). */
+  "rotate"?: boolean;
+  /** A jittered grid instead of independent random spots (even coverage). */
+  "grid"?: boolean;
+  /** Soft edge as a share of each copy's radius (0..1). */
+  "falloff"?: number;
+  /** Combination with the terrain (default `add`; `max` for dunes that do not pile up). */
+  "op"?: PlaceOp;
+  /** Seed. */
+  "seed"?: number;
+};
 
 export type NodeParams_jd_shape_polygon_1 = {
   /** Corners in layer metres `[u east, v north]`, in order (≥ 3, any winding; the last joins the first). */
@@ -3356,8 +3435,6 @@ export type NodeParams_jd_shape_polygon_1 = {
   /** Opacity 0..1 of the whole effect. */
   "opacity"?: number;
 };
-
-export type Primitive = "cone" | "dome" | "plateau" | "ramp" | "crater";
 
 export type NodeParams_jd_shape_primitive_1 = {
   /** Which shape. */
@@ -3626,6 +3703,8 @@ export interface JdOps {
   "terrain.textures": { request: TerrainTexturesRequest; result: TerrainTexturesResult };
   /** Channel-pack a texture set's maps (albedo, normal — DirectX normals flipped to OpenGL with `normal_directx` — height, roughness, ambient occlusion, metallic) the ways engines read them: `<name>_albedo_height.png` + `_normal_roughness.png` (Terrain3D's two files), `_mask.png` (Unity TerrainLayer mask map: R metallic, G AO, B height, A smoothness), `_orm.png` (Unreal: R AO, G roughness, B metallic) and `_normal.png`, all `texture.px` square; missing maps default to mid height, `roughness`, open AO, no metal */
   "textures.pack": { request: TexturesPackRequest; result: TexturesPackResult };
+  /** The dominant colours of a photograph, dark to light (k-means, deterministic) — Gaea's Synth: with `layer`, also one material row per colour on its own height band of that layer, ready for project.set_look, so the terrain takes the photo's colours */
+  "textures.palette": { request: TexturesPaletteRequest; result: TexturesPaletteResult };
   /** Evaluate the graph at evenly spaced timeline positions and write one heightmap per frame (keyframed parameters animate; the project's own time is untouched) */
   "timeline.export": { request: TimelineExportRequest; result: TimelineExportResult };
   /** Monocular depth from a photograph (MoGe-2 or Depth Anything 3 metric through ONNX Runtime, CPU) written as an OpenEXR relief 0..1 — or metres with `metric` — import it with `jd.input.heightmap@1` to sculpt from a picture */
@@ -3644,6 +3723,7 @@ export interface NodeKinds {
   "jd.analysis.geomorphon@1": NodeParams_jd_analysis_geomorphon_1;
   "jd.analysis.occlusion@1": NodeParams_jd_analysis_occlusion_1;
   "jd.analysis.slope@1": NodeParams_jd_analysis_slope_1;
+  "jd.analysis.sunlight@1": NodeParams_jd_analysis_sunlight_1;
   "jd.biome.classify@1": NodeParams_jd_biome_classify_1;
   "jd.biome.seabed@1": NodeParams_jd_biome_seabed_1;
   "jd.cave.system@1": NodeParams_jd_cave_system_1;
@@ -3663,7 +3743,10 @@ export interface NodeKinds {
   "jd.filter.blur@1": NodeParams_jd_filter_blur_1;
   "jd.filter.denoise@1": NodeParams_jd_filter_denoise_1;
   "jd.filter.edge_fade@1": NodeParams_jd_filter_edge_fade_1;
+  "jd.filter.heal@1": NodeParams_jd_filter_heal_1;
   "jd.filter.inflate@1": NodeParams_jd_filter_inflate_1;
+  "jd.filter.match@1": NodeParams_jd_filter_match_1;
+  "jd.filter.seamless@1": NodeParams_jd_filter_seamless_1;
   "jd.filter.terrace@1": NodeParams_jd_filter_terrace_1;
   "jd.hydrology.fill@1": NodeParams_jd_hydrology_fill_1;
   "jd.hydrology.network@1": NodeParams_jd_hydrology_network_1;
@@ -3691,6 +3774,7 @@ export interface NodeKinds {
   "jd.pattern@1": NodeParams_jd_pattern_1;
   "jd.sculpt.strokes@1": NodeParams_jd_sculpt_strokes_1;
   "jd.sculpt.transforms@1": NodeParams_jd_sculpt_transforms_1;
+  "jd.shape.bomber@1": NodeParams_jd_shape_bomber_1;
   "jd.shape.polygon@1": NodeParams_jd_shape_polygon_1;
   "jd.shape.primitive@1": NodeParams_jd_shape_primitive_1;
   "jd.shape.stamp@1": NodeParams_jd_shape_stamp_1;

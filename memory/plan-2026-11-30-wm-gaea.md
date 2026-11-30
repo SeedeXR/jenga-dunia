@@ -17,12 +17,12 @@ checks while the gates run.
 | G1 | River / lake flow maps (texture beside the water mesh) | done: water_flow.png, Manning n 0.040 (Chow), both engines import linear |
 | G3 | Tiles sharing their border row (+ overlap) | done: shared_edges default, tile_of resample, Unity 257 tile |
 | G11 | Material ID map | done: material_id.png + ids |
-| G9 | Seamless / tileable terrain | todo |
-| G5 | Insolation (sunlight over a year) | todo |
-| G6 | Stamp scattering (bomber) | todo |
-| G7 | Match a reference terrain | todo |
-| G8 | Heal 8-bit banding | todo |
-| G10 | Palette from a photo | todo |
+| G9 | Seamless / tileable terrain | done (uncommitted): jd.filter.seamless@1 |
+| G5 | Insolation (sunlight over a year) | done (uncommitted): jd.analysis.sunlight@1, 1.1 s at 512² |
+| G6 | Stamp scattering (bomber) | done (uncommitted): jd.shape.bomber@1 (heights above local ground) |
+| G7 | Match a reference terrain | done (uncommitted): jd.filter.match@1 histogram/range |
+| G8 | Heal 8-bit banding | done (uncommitted): jd.filter.heal@1 (gentle ground) |
+| G10 | Palette from a photo | done (uncommitted): textures.palette (+ height-band rows) |
 | G4 | Glaciers | todo |
 | G13 | Road / path meshes | todo |
 | G12 | Region builds | todo |

@@ -5251,6 +5251,35 @@ pub mod graph {
                 "{:?}",
                 r.warnings
             );
+            // A palette from a three-colour photo: its stops dark to light, and material rows on
+            // three height bands that the look accepts.
+            image::RgbImage::from_fn(60, 20, |x, _| match x / 20 {
+                0 => image::Rgb([30, 60, 20]),
+                1 => image::Rgb([140, 120, 90]),
+                _ => image::Rgb([240, 240, 245]),
+            })
+            .save(dir.path().join("s.jdproj/assets/photo.png"))
+            .expect("photo");
+            let r = call(
+                &reg,
+                &ctx,
+                "textures.palette",
+                serde_json::json!({ "image": "photo.png", "colors": 3, "layer": "height" }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            let pal = r.result.expect("palette");
+            assert_eq!(pal["stops"].as_array().map(Vec::len), Some(3));
+            assert!(
+                pal["stops"][0]["srgb"][0].as_f64() < pal["stops"][2]["srgb"][0].as_f64(),
+                "dark to light"
+            );
+            let look = call(
+                &reg,
+                &ctx,
+                "project.set_look",
+                serde_json::json!({ "materials": pal["materials"] }),
+            );
+            assert_eq!(look.status, Status::Ok, "{:?}", look.error);
         }
 
         #[test]
@@ -6700,6 +6729,43 @@ pub mod terrain {
         pub displacement_scale_m: f32,
     }
 
+    /// `textures.palette` params.
+    #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct TexturesPalette {
+        /// The photograph (project assets/ or absolute).
+        pub image: PathBuf,
+        /// How many colours (2..=16).
+        #[serde(default = "palette_k")]
+        pub colors: u32,
+        /// The height layer whose range the suggested material rows divide (unset = no rows).
+        #[serde(default)]
+        pub layer: Option<String>,
+    }
+    fn palette_k() -> u32 {
+        6
+    }
+
+    /// `textures.palette` result.
+    #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct Palette {
+        /// The colours dark to light: sRGB 0..1 and the share of the photo each covers.
+        pub stops: Vec<PaletteStop>,
+        /// With `layer`: one material row per colour on its own height band (low = dark), ready
+        /// for `project.set_look {materials}` — a terrain coloured like the photograph.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub materials: Vec<serde_json::Value>,
+    }
+
+    /// One colour of a palette.
+    #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct PaletteStop {
+        /// sRGB 0..1.
+        pub srgb: [f32; 3],
+        /// Share of the photo's pixels, 0..1.
+        pub share: f32,
+    }
+
     /// `textures.pack` params: a texture set's maps, packed the ways engines read them.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -7430,6 +7496,35 @@ pub mod terrain {
                     },
                     Vec::new(),
                 ))
+            },
+        );
+        r.register::<TexturesPalette, Palette, _>(
+            "textures.palette",
+            "The dominant colours of a photograph, dark to light (k-means, deterministic) — Gaea's Synth: with `layer`, also one material row per colour on its own height band of that layer, ready for project.set_look, so the terrain takes the photo's colours",
+            Scope::ProjectRead,
+            |ctx, p| {
+                let path = if p.image.is_absolute() { p.image.clone() } else { ctx.with_project(|proj| Ok(proj.root().join("assets").join(&p.image)))? };
+                let colours = jd_terrain::palette_file(&path, p.colors as usize)?;
+                let materials = match &p.layer {
+                    Some(l) => {
+                        let s = ctx.with_layer(l, |hf| Ok(hf.stats()))?;
+                        let n = colours.len() as f32;
+                        let band = (s.max - s.min) / n;
+                        colours
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (c, _))| {
+                                // Open-ended at the bottom and the top, soft across a tenth of a band.
+                                let lo = if i == 0 { s.min - 1.0e4 } else { s.min + band * i as f32 };
+                                let hi = if i + 1 == colours.len() { s.max + 1.0e4 } else { s.min + band * (i + 1) as f32 };
+                                serde_json::json!({ "albedo": c, "roughness": 0.85, "rule": { "height_m": [lo, hi], "height_fade_m": band / 10.0 } })
+                            })
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
+                let stops = colours.into_iter().map(|(srgb, share)| PaletteStop { srgb, share }).collect();
+                Ok((Palette { stops, materials }, Vec::new()))
             },
         );
         r.register::<TexturesPack, PackedTextures, _>(

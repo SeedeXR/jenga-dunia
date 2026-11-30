@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Palette",
+  "description": "`textures.palette` result.",
+  "type": "object",
+  "properties": {
+    "stops": {
+      "description": "The colours dark to light: sRGB 0..1 and the share of the photo each covers.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PaletteStop"
+      }
+    },
+    "materials": {
+      "description": "With `layer`: one material row per colour on its own height band (low = dark), ready\nfor `project.set_look {materials}` — a terrain coloured like the photograph.",
+      "type": "array",
+      "items": true
+    }
+  },
+  "required": [
+    "stops"
+  ],
+  "$defs": {
+    "PaletteStop": {
+      "description": "One colour of a palette.",
+      "type": "object",
+      "properties": {
+        "srgb": {
+          "description": "sRGB 0..1.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "share": {
+          "description": "Share of the photo's pixels, 0..1.",
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "required": [
+        "srgb",
+        "share"
+      ]
+    }
+  }
+}

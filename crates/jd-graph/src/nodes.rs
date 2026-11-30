@@ -788,6 +788,68 @@ struct WalkableParams {
     #[serde(default = "walk_wade")]
     max_wade_m: f32,
 }
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SeamlessParams {
+    /// Share of half the field over which the edges blend into the shifted copy, (0, 1].
+    #[serde(default = "seam_blend")]
+    blend: f32,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MatchParams {
+    /// `histogram` (the reference's whole height distribution) or `range` (its min and max only).
+    #[serde(default)]
+    mode: jd_terrain::MatchMode,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HealParams {
+    /// The quantisation step, metres (0 = detect it from the data).
+    #[serde(default)]
+    step_m: f32,
+    /// Smoothing passes (1..=500).
+    #[serde(default = "heal_iters")]
+    iterations: u32,
+}
+fn heal_iters() -> u32 {
+    60
+}
+
+fn seam_blend() -> f32 {
+    0.5
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SunlightParams {
+    /// Latitude, degrees (north positive).
+    #[serde(default = "sun_lat")]
+    latitude_deg: f32,
+    /// The map's north as a clockwise angle from up (0 = up is north).
+    #[serde(default)]
+    north_deg: f32,
+    /// First day of the period (1 = 1 January).
+    #[serde(default = "sun_day")]
+    day_start: u32,
+    /// Length of the period, days (365 = the year; 90 from day 172 = a northern summer).
+    #[serde(default = "sun_days")]
+    days: u32,
+    /// How far the horizon is searched for shading terrain, metres (0 = 100 cells).
+    #[serde(default)]
+    reach_m: f32,
+}
+fn sun_lat() -> f32 {
+    45.0
+}
+fn sun_day() -> u32 {
+    1
+}
+fn sun_days() -> u32 {
+    365
+}
+
 fn walk_slope() -> f32 {
     44.0
 }
@@ -1945,6 +2007,94 @@ pub fn register_all(r: &mut Registry) {
         },
     // Scratch: distance and origin (8 B/cell), the passable mask and the heap.
     ).with_memory(24.0));
+    r.register(NodeDef::new::<jd_terrain::BomberParams, _>(
+        "jd.shape.bomber@1",
+        "Scatter many copies of one shape over the terrain (Gaea's Bomber, World Machine's scatter): `count` at seeded random spots (or a jittered `grid`), each with its own size from `size_m`, height above the ground under it from `height_m` and a random rotation, combined by `op` — the primitive `shape` (dome, cone, plateau, ramp, crater), or the optional `stamp` field (any layer: its own range normalised); the optional `mask` (0..1) thins them where it is low. Dune fields, boulder fields, crater fields, hummocks",
+        vec![
+            port("in", PortType::Heightfield, true),
+            port("stamp", PortType::Heightfield, false),
+            port("mask", PortType::Heightfield, false),
+        ],
+        vec![port("out", PortType::Heightfield, false)],
+        |ctx, p, i| {
+            let bp: jd_terrain::BomberParams = params(p)?;
+            let base = field(i, "in")?;
+            let sp = spacing_m(ctx);
+            let extent = [f64::from(sp[0]) * f64::from(base.width()), f64::from(sp[1]) * f64::from(base.height())];
+            let mask = i.get("mask").map(|v| v.as_field());
+            let density = mask.map(|m| {
+                move |u: f32, v: f32| {
+                    let x = ((u / sp[0]) as u32).min(m.width() - 1);
+                    let y = ((v / sp[1]) as u32).min(m.height() - 1);
+                    m.get(x, y)
+                }
+            });
+            let places = jd_terrain::bomb_placements(&bp, extent, density.as_ref().map(|d| d as &dyn Fn(f32, f32) -> f32))?;
+            let stamp = i.get("stamp").map(|v| v.as_field()).map(|s| (s.to_vec(), s.width(), s.height()));
+            let mut h: Heightfield = (**base).clone();
+            // Each copy changes only its own footprint, in place.
+            for place in &places {
+                // Heights are above the ground under each copy: `add` adds them; for max / min /
+                // lerp the shape's range starts at that ground, so a 5 m dome rises 5 m out of it.
+                let mut place = place.clone();
+                if bp.op != jd_terrain::PlaceOp::Add {
+                    let x = ((place.center_m[0] / sp[0]) as u32).min(base.width() - 1);
+                    let y = ((place.center_m[1] / sp[1]) as u32).min(base.height() - 1);
+                    let g = base.get(x, y);
+                    place.height_range_m = [g, g + place.height_range_m[1]];
+                }
+                let place = &place;
+                match &stamp {
+                    Some((data, w, ht)) => jd_terrain::place_stamp_into(&mut h, sp, place, data, *w, *ht)?,
+                    None => jd_terrain::place_primitive_into(&mut h, sp, &jd_terrain::PrimitiveParams { shape: bp.shape, place: place.clone(), ratio: 0.6, floor: -0.4 })?,
+                }
+            }
+            Ok(out("out", h))
+        },
+    ).with_memory(8.0));
+    r.register(NodeDef::new::<MatchParams, _>(
+        "jd.filter.match@1",
+        "Remap the heights onto the `reference` field's (Gaea's Match, World Machine's Mimic): `histogram` gives the reference's whole height distribution, keeping the input's shapes in order; `range` stretches onto its min and max — a generated insert that must sit in a real DEM, a noise field given a real landscape's hypsometry",
+        vec![port("in", PortType::Heightfield, true), port("reference", PortType::Heightfield, true)],
+        vec![port("out", PortType::Heightfield, false)],
+        |_, p, i| {
+            let mp: MatchParams = params(p)?;
+            Ok(out("out", jd_terrain::match_reference(field(i, "in")?, field(i, "reference")?, mp.mode)?))
+        },
+    ).with_memory(32.0));
+    r.register(NodeDef::new::<HealParams, _>(
+        "jd.filter.heal@1",
+        "Undo the terraces of 8-bit or coarsely quantised heights (Gaea's Heal): smooth, then hold every sample inside its own quantisation bin (± `step_m` / 2, detected from the data when 0), `iterations` times — as smooth as the data allows, never contradicting it. For old 8-bit heightmaps before erosion or export",
+        vec![port("in", PortType::Heightfield, true)],
+        vec![port("out", PortType::Heightfield, false)],
+        |_, p, i| {
+            let hp: HealParams = params(p)?;
+            Ok(out("out", jd_terrain::heal(field(i, "in")?, hp.step_m, hp.iterations)?))
+        },
+    ).with_memory(8.0));
+    r.register(NodeDef::new::<SeamlessParams, _>(
+        "jd.filter.seamless@1",
+        "Make the field tile: blended with itself shifted by half its size, weighted by a window that is 0 at the edges and 1 inside `blend` × half the size, so the far edge continues into the near one (Gaea's Seamless) — repeating backdrops and tiled worlds",
+        vec![port("in", PortType::Heightfield, true)],
+        vec![port("out", PortType::Heightfield, false)],
+        |_, p, i| {
+            let sp: SeamlessParams = params(p)?;
+            Ok(out("out", jd_terrain::seamless(field(i, "in")?, sp.blend)?))
+        },
+    ).with_memory(4.0));
+    r.register(NodeDef::new::<SunlightParams, _>(
+        "jd.analysis.sunlight@1",
+        "Sunlight over a period relative to flat open ground at the latitude (1 = as much; above 1 on slopes facing the sun, 0 in permanent shadow) — the sun every 15° of hour angle on days spread over `days` from `day_start`, its position from `latitude_deg` (Cooper's declination), terrain within `reach_m` casting shade in 16 directions (Gaea's Sunlight): snow that lingers on shaded slopes, vegetation that wants the sun",
+        vec![port("in", PortType::Heightfield, true)],
+        vec![port("out", PortType::Heightfield, false)],
+        |ctx, p, i| {
+            let sp: SunlightParams = params(p)?;
+            let spacing = spacing_m(ctx);
+            let reach = if sp.reach_m > 0.0 { sp.reach_m } else { 100.0 * spacing[0].max(spacing[1]) };
+            Ok(out("out", jd_terrain::insolation(field(i, "in")?, spacing, sp.latitude_deg, sp.north_deg, sp.day_start, sp.days, reach)?))
+        },
+    // Scratch: 16 horizon angles per cell.
+    ).with_memory(68.0));
     r.register(NodeDef::new::<WalkableParams, _>(
         "jd.mask.walkable@1",
         "Where a character can walk: `out` is 1 on ground no steeper than `max_slope_deg`, not under more than `max_wade_m` of the optional `water` depth, not in the optional `holes` (≥ 0.5) and not painted off-limits in the optional `block` mask (≥ 0.5); `blocked` is 1 only where water, holes or paint block the way — what an engine's navmesh, which measures slope itself, cannot see (export it with `terrain.export_profile {nav}`)",

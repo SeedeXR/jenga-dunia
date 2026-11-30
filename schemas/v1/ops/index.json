@@ -355,6 +355,11 @@
     "scope": "export"
   },
   {
+    "id": "textures.palette",
+    "description": "The dominant colours of a photograph, dark to light (k-means, deterministic) — Gaea's Synth: with `layer`, also one material row per colour on its own height band of that layer, ready for project.set_look, so the terrain takes the photo's colours",
+    "scope": "project-read"
+  },
+  {
     "id": "timeline.export",
     "description": "Evaluate the graph at evenly spaced timeline positions and write one heightmap per frame (keyframed parameters animate; the project's own time is untouched)",
     "scope": "export"
