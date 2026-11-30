@@ -29,10 +29,10 @@ test.describe("new terrain nodes against the real core", () => {
     const node = (kind: string) => page.getByTestId("graph-panel").locator(".react-flow__node", { hasText: kind });
     // The field whose name is exactly `name` ("years" is not "erosion_years").
     const field = (name: string) => inspector.locator("label").filter({ has: page.locator("span", { hasText: new RegExp(`^${name}$`) }) }).locator("input");
-    const evaluated = async () => {
-      await evaluateAndWait(page, "graph-evaluate", 90_000);
-      await expect(page.getByTestId("log")).not.toContainText("graph.evaluate: E_");
-    };
+    // A new ok evaluation after the click (evaluateAndWait counts them). Not "no error ever in the
+    // log": a live preview may run between two edits and be refused on purpose (CI saw the
+    // second Height output, still publishing `height`, refused before its layer was renamed).
+    const evaluated = () => evaluateAndWait(page, "graph-evaluate", 90_000);
     // Type params one field at a time, each confirmed by its own journaled set_param.
     const typeParams = async (kind: string, values: [string, string][]) => {
       await fitView(page, node(kind));
