@@ -102,7 +102,7 @@ export default function LayerStack() {
         <select className="min-w-0 flex-1 jd-field" value={kind} onChange={(e) => setKind(e.target.value)} title="Node kind to add on top of the stack (in front of the height output)" data-testid="layer-add-kind">
           {s.graphKinds
             // Chain kinds that need no settings to be added (a shape, an action, a pattern's kind… have their own tools).
-            .filter((k) => k.inputs.some((p) => p.name === "in") && k.outputs.some((p) => p.name === "out") && !((k.param_schema as { required?: string[] } | null)?.required?.length))
+            .filter((k) => k.inputs.some((p) => p.name === "in") && k.outputs.some((p) => p.name === "out") && !k.kind.startsWith("jd.output.") && !((k.param_schema as { required?: string[] } | null)?.required?.length))
             .map((k) => (
               <option key={k.kind} value={k.kind}>
                 {k.kind.split(".").slice(1).join(".").replace(/@\d+$/, "")}

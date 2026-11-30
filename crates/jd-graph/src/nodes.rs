@@ -329,10 +329,11 @@ struct ScaleParams {
     factor: f32,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize, schemars::JsonSchema, Default)]
 #[serde(rename_all = "snake_case")]
 enum CurveKind {
     /// Smoothstep from `edge0` to `edge1`: 0 below, 1 above, an S between.
+    #[default]
     Smoothstep,
     /// `((v − lo) / (hi − lo))^gamma` over [lo, hi]: < 1 lifts the mid-tones, > 1 darkens them.
     Gamma,
@@ -342,10 +343,11 @@ enum CurveKind {
     Threshold,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize, schemars::JsonSchema, Default)]
 #[serde(rename_all = "snake_case")]
 enum MorphMode {
     /// Each cell takes the highest value within the radius: ridges and islands grow, pits close.
+    #[default]
     Inflate,
     /// Each cell takes the lowest value within the radius: ridges thin, valleys widen.
     Deflate,
@@ -355,6 +357,7 @@ enum MorphMode {
 #[serde(deny_unknown_fields)]
 struct MorphParams {
     /// Grow or shrink.
+    #[serde(default)]
     mode: MorphMode,
     /// Window radius in pixels (1..=4; must not exceed the world's tile halo).
     #[serde(default = "one")]
@@ -365,6 +368,7 @@ struct MorphParams {
 #[serde(deny_unknown_fields)]
 struct CurveParams {
     /// The curve.
+    #[serde(default)]
     kind: CurveKind,
     /// Start of the transition (smoothstep, threshold) or the low end of the range (gamma, invert).
     #[serde(default)]
@@ -381,6 +385,7 @@ struct CurveParams {
 #[serde(deny_unknown_fields)]
 struct PatternParams {
     /// The design.
+    #[serde(default)]
     kind: jd_terrain::Pattern,
     /// Repeat distance, metres (> 0).
     #[serde(default = "pattern_period")]
@@ -414,6 +419,7 @@ struct TransformsParams {
 #[serde(deny_unknown_fields)]
 struct ActionParams {
     /// The action.
+    #[serde(default)]
     action: jd_terrain::TerrainAction,
     /// Flatten: the height, metres (omit for the field's mean).
     #[serde(default)]
@@ -463,6 +469,7 @@ fn edge_width() -> f32 {
 #[serde(deny_unknown_fields)]
 struct StampParams {
     /// Heightmap file in the project's assets/ (PNG 16-bit, EXR, TIFF, RAW; row 0 = north unless `north_up` is false).
+    #[serde(default)]
     path: String,
     /// Row 0 of the file is north (the image convention) or south (the field convention).
     #[serde(default = "yes_b")]
@@ -658,8 +665,12 @@ fn default_biome_rules() -> Vec<BiomeRule> {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ClassMaskParams {
-    /// Class id to select (1-based rule position from `jd.biome.classify@1`).
+    /// Class id to select (1-based rule position from `jd.biome.classify@1`; the first by default).
+    #[serde(default = "first_class")]
     id: u32,
+}
+fn first_class() -> u32 {
+    1
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -676,10 +687,20 @@ fn yes() -> bool {
     true
 }
 
+/// A file node added from a menu has no file yet: say so, instead of "unsupported extension ``".
+fn no_file_yet(path: &str) -> JdResult<()> {
+    if path.trim().is_empty() {
+        return Err(JdError::invalid("path", "no heightmap file chosen yet")
+            .next("Import one (Studio's Import, or `project.import_asset`) and set `path` to its name in the inspector."));
+    }
+    Ok(())
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct InputParams {
     /// File inside the project's `assets/` directory (png, exr, tif/tiff, r16, r32).
+    #[serde(default)]
     path: String,
     /// How to read it (height range for quantised files, size for RAW, row order).
     #[serde(flatten)]
@@ -1160,6 +1181,7 @@ pub fn register_all(r: &mut Registry) {
         vec![port("out", PortType::Heightfield, false)],
         |ctx, p, i| {
             let sp: StampParams = params(p)?;
+            no_file_yet(&sp.path)?;
             let file = asset_file(ctx, &sp.path)?;
             let opts = jd_terrain::ForeignImport { north_up: sp.north_up, ..Default::default() };
             let (data, w, h) = jd_terrain::read_foreign(&file, &opts)?;
@@ -1619,6 +1641,7 @@ pub fn register_all(r: &mut Registry) {
         vec![port("out", PortType::Heightfield, false)],
         |ctx, p, _| {
             let ip: InputParams = params(p)?;
+            no_file_yet(&ip.path)?;
             let rel = std::path::Path::new(&ip.path);
             if rel.is_absolute() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
                 return Err(JdError::invalid("path", "must be a plain relative path inside assets/")
@@ -2038,8 +2061,9 @@ pub fn register_all(r: &mut Registry) {
                 // lerp the shape's range starts at that ground, so a 5 m dome rises 5 m out of it.
                 let mut place = place.clone();
                 if bp.op != jd_terrain::PlaceOp::Add {
-                    let x = ((place.center_m[0] / sp[0]) as u32).min(base.width() - 1);
-                    let y = ((place.center_m[1] / sp[1]) as u32).min(base.height() - 1);
+                    let [cu, cv] = place.center_m.unwrap_or_default(); // the bomber sets every centre
+                    let x = ((cu / sp[0]) as u32).min(base.width() - 1);
+                    let y = ((cv / sp[1]) as u32).min(base.height() - 1);
                     let g = base.get(x, y);
                     place.height_range_m = [g, g + place.height_range_m[1]];
                 }

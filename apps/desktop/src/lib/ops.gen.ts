@@ -3008,7 +3008,7 @@ export type TerrainAction = "flip_x" | "flip_y" | "rotate_left" | "rotate_right"
 
 export type NodeParams_jd_filter_action_1 = {
   /** The action. */
-  "action": TerrainAction;
+  "action"?: TerrainAction;
   /** Flatten: the height, metres (omit for the field's mean). */
   "height_m"?: number | null;
 };
@@ -3041,7 +3041,7 @@ export type MorphMode = "inflate" | "deflate";
 
 export type NodeParams_jd_filter_inflate_1 = {
   /** Grow or shrink. */
-  "mode": MorphMode;
+  "mode"?: MorphMode;
   /** Window radius in pixels (1..=4; must not exceed the world's tile halo). */
   "radius"?: number;
 };
@@ -3201,7 +3201,7 @@ export type NodeParams_jd_hydrology_wetness_1 = {
 
 export type NodeParams_jd_input_heightmap_1 = {
   /** File inside the project's `assets/` directory (png, exr, tif/tiff, r16, r32). */
-  "path": string;
+  "path"?: string;
   /** Height range the full 16-bit span maps to (quantised PNG/TIFF/r16); ignored for float data. */
   "range_m"?: [number, number] | null;
   /** Width and height in pixels — required for headerless RAW files. */
@@ -3228,8 +3228,8 @@ export type NodeParams_jd_input_layer_1 = {
 };
 
 export type NodeParams_jd_mask_class_1 = {
-  /** Class id to select (1-based rule position from `jd.biome.classify@1`). */
-  "id": number;
+  /** Class id to select (1-based rule position from `jd.biome.classify@1`; the first by default). */
+  "id"?: number;
 };
 
 export type NodeParams_jd_mask_walkable_1 = {
@@ -3246,7 +3246,7 @@ export type CurveKind = "smoothstep" | "gamma" | "invert" | "threshold";
 
 export type NodeParams_jd_math_curve_1 = {
   /** The curve. */
-  "kind": CurveKind;
+  "kind"?: CurveKind;
   /** Start of the transition (smoothstep, threshold) or the low end of the range (gamma, invert). */
   "edge0"?: number;
   /** End of the transition or the high end of the range. */
@@ -3345,7 +3345,7 @@ export type Pattern = "dots" | "grid" | "stripes" | "checker";
 
 export type NodeParams_jd_pattern_1 = {
   /** The design. */
-  "kind": Pattern;
+  "kind"?: Pattern;
   /** Repeat distance, metres (> 0). */
   "period_m"?: number;
   /** Dot radius, line or band width, metres (0 < width ≤ period). */
@@ -3476,10 +3476,11 @@ export type NodeParams_jd_shape_bomber_1 = {
 };
 
 export type NodeParams_jd_shape_polygon_1 = {
-  /** Corners in layer metres `[u east, v north]`, in order (≥ 3, any winding; the last joins the first). */
-  "points": ([number, number])[];
+  /** Corners in layer metres `[u east, v north]`, in order (≥ 3, any winding; the last joins the
+first). None yet (as added from a menu, before it is drawn): the terrain passes unchanged. */
+  "points"?: ([number, number])[];
   /** The height the polygon takes, metres (what `op` combines with the terrain). */
-  "height_m": number;
+  "height_m"?: number;
   /** Soft edge outside the outline, metres (≥ 0): the effect fades to nothing over it. */
   "falloff_m"?: number;
   /** Combination with the terrain (default `lerp`: a flattened pad; `add` lifts, `max` / `min` clip). */
@@ -3490,15 +3491,16 @@ export type NodeParams_jd_shape_polygon_1 = {
 
 export type NodeParams_jd_shape_primitive_1 = {
   /** Which shape. */
-  "shape": Primitive;
-  /** Centre in layer metres: `[u east, v north]` from the south-west corner. */
-  "center_m": [number, number];
-  /** Footprint in metres (width along the shape's x, depth along its y), both > 0. */
-  "size_m": [number, number];
+  "shape"?: Primitive;
+  /** Centre in layer metres: `[u east, v north]` from the south-west corner; unset, the
+world's centre (so the node can be added from a menu and moved after). */
+  "center_m"?: [number, number] | null;
+  /** Footprint in metres (width along the shape's x, depth along its y), both > 0 (200 m). */
+  "size_m"?: [number, number];
   /** Rotation about the centre, degrees clockwise from north (0 = the shape's y points north). */
   "rotation_deg"?: number;
-  /** Heights the shape's 0..1 maps to, metres: `[low, high]`. */
-  "height_range_m": [number, number];
+  /** Heights the shape's 0..1 maps to, metres: `[low, high]` (0..50 m). */
+  "height_range_m"?: [number, number];
   /** Soft edge inside the footprint, metres (≥ 0): the shape's effect fades to nothing over it. */
   "falloff_m"?: number;
   /** Combination with the terrain (default `add`). */
@@ -3513,17 +3515,18 @@ export type NodeParams_jd_shape_primitive_1 = {
 
 export type NodeParams_jd_shape_stamp_1 = {
   /** Heightmap file in the project's assets/ (PNG 16-bit, EXR, TIFF, RAW; row 0 = north unless `north_up` is false). */
-  "path": string;
+  "path"?: string;
   /** Row 0 of the file is north (the image convention) or south (the field convention). */
   "north_up"?: boolean;
-  /** Centre in layer metres: `[u east, v north]` from the south-west corner. */
-  "center_m": [number, number];
-  /** Footprint in metres (width along the shape's x, depth along its y), both > 0. */
-  "size_m": [number, number];
+  /** Centre in layer metres: `[u east, v north]` from the south-west corner; unset, the
+world's centre (so the node can be added from a menu and moved after). */
+  "center_m"?: [number, number] | null;
+  /** Footprint in metres (width along the shape's x, depth along its y), both > 0 (200 m). */
+  "size_m"?: [number, number];
   /** Rotation about the centre, degrees clockwise from north (0 = the shape's y points north). */
   "rotation_deg"?: number;
-  /** Heights the shape's 0..1 maps to, metres: `[low, high]`. */
-  "height_range_m": [number, number];
+  /** Heights the shape's 0..1 maps to, metres: `[low, high]` (0..50 m). */
+  "height_range_m"?: [number, number];
   /** Soft edge inside the footprint, metres (≥ 0): the shape's effect fades to nothing over it. */
   "falloff_m"?: number;
   /** Combination with the terrain (default `add`). */

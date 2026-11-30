@@ -1952,7 +1952,8 @@
       "properties": {
         "action": {
           "description": "The action.",
-          "$ref": "#/$defs/TerrainAction"
+          "$ref": "#/$defs/TerrainAction",
+          "default": "flip_x"
         },
         "height_m": {
           "description": "Flatten: the height, metres (omit for the field's mean).",
@@ -1965,9 +1966,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "action"
-      ],
       "$defs": {
         "TerrainAction": {
           "description": "Whole-terrain actions (World Creator's Flip X / Flip Y / Rot Left / Rot Right / Flatten).",
@@ -2180,9 +2178,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "mode"
-      ],
       "$defs": {
         "MorphMode": {
           "oneOf": [
@@ -2983,7 +2978,8 @@
       "properties": {
         "path": {
           "description": "File inside the project's `assets/` directory (png, exr, tif/tiff, r16, r32).",
-          "type": "string"
+          "type": "string",
+          "default": ""
         },
         "range_m": {
           "description": "Height range the full 16-bit span maps to (quantised PNG/TIFF/r16); ignored for float data.",
@@ -3052,10 +3048,7 @@
           "default": null
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "path"
-      ]
+      "additionalProperties": false
     }
   },
   {
@@ -3107,16 +3100,14 @@
       "type": "object",
       "properties": {
         "id": {
-          "description": "Class id to select (1-based rule position from `jd.biome.classify@1`).",
+          "description": "Class id to select (1-based rule position from `jd.biome.classify@1`; the first by default).",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "default": 1
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "id"
-      ]
+      "additionalProperties": false
     }
   },
   {
@@ -3253,9 +3244,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "kind"
-      ],
       "$defs": {
         "CurveKind": {
           "oneOf": [
@@ -3860,7 +3848,8 @@
       "properties": {
         "kind": {
           "description": "The design.",
-          "$ref": "#/$defs/Pattern"
+          "$ref": "#/$defs/Pattern",
+          "default": "dots"
         },
         "period_m": {
           "description": "Repeat distance, metres (> 0).",
@@ -3888,9 +3877,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "kind"
-      ],
       "$defs": {
         "Pattern": {
           "description": "Pattern masks: a regular design in world metres (World Creator's Dots / Grid / Stripes\ndistributions) — fields for scatter, materials or a stamp's `t`.",
@@ -4567,7 +4553,7 @@
       "type": "object",
       "properties": {
         "points": {
-          "description": "Corners in layer metres `[u east, v north]`, in order (≥ 3, any winding; the last joins the first).",
+          "description": "Corners in layer metres `[u east, v north]`, in order (≥ 3, any winding; the last joins the\nfirst). None yet (as added from a menu, before it is drawn): the terrain passes unchanged.",
           "type": "array",
           "items": {
             "type": "array",
@@ -4577,12 +4563,14 @@
             },
             "minItems": 2,
             "maxItems": 2
-          }
+          },
+          "default": []
         },
         "height_m": {
           "description": "The height the polygon takes, metres (what `op` combines with the terrain).",
           "type": "number",
-          "format": "float"
+          "format": "float",
+          "default": 0.0
         },
         "falloff_m": {
           "description": "Soft edge outside the outline, metres (≥ 0): the effect fades to nothing over it.",
@@ -4603,10 +4591,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "points",
-        "height_m"
-      ],
       "$defs": {
         "PlaceOp": {
           "description": "How a placed shape meets the terrain.",
@@ -4661,27 +4645,36 @@
       "properties": {
         "shape": {
           "description": "Which shape.",
-          "$ref": "#/$defs/Primitive"
+          "$ref": "#/$defs/Primitive",
+          "default": "dome"
         },
         "center_m": {
-          "description": "Centre in layer metres: `[u east, v north]` from the south-west corner.",
-          "type": "array",
+          "description": "Centre in layer metres: `[u east, v north]` from the south-west corner; unset, the\nworld's centre (so the node can be added from a menu and moved after).",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "number",
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": null
         },
         "size_m": {
-          "description": "Footprint in metres (width along the shape's x, depth along its y), both > 0.",
+          "description": "Footprint in metres (width along the shape's x, depth along its y), both > 0 (200 m).",
           "type": "array",
           "items": {
             "type": "number",
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": [
+            200.0,
+            200.0
+          ]
         },
         "rotation_deg": {
           "description": "Rotation about the centre, degrees clockwise from north (0 = the shape's y points north).",
@@ -4690,14 +4683,18 @@
           "default": 0.0
         },
         "height_range_m": {
-          "description": "Heights the shape's 0..1 maps to, metres: `[low, high]`.",
+          "description": "Heights the shape's 0..1 maps to, metres: `[low, high]` (0..50 m).",
           "type": "array",
           "items": {
             "type": "number",
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": [
+            0.0,
+            50.0
+          ]
         },
         "falloff_m": {
           "description": "Soft edge inside the footprint, metres (≥ 0): the shape's effect fades to nothing over it.",
@@ -4730,12 +4727,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "shape",
-        "center_m",
-        "size_m",
-        "height_range_m"
-      ],
       "$defs": {
         "Primitive": {
           "description": "The primitive shapes.",
@@ -4820,7 +4811,8 @@
       "properties": {
         "path": {
           "description": "Heightmap file in the project's assets/ (PNG 16-bit, EXR, TIFF, RAW; row 0 = north unless `north_up` is false).",
-          "type": "string"
+          "type": "string",
+          "default": ""
         },
         "north_up": {
           "description": "Row 0 of the file is north (the image convention) or south (the field convention).",
@@ -4828,24 +4820,32 @@
           "default": true
         },
         "center_m": {
-          "description": "Centre in layer metres: `[u east, v north]` from the south-west corner.",
-          "type": "array",
+          "description": "Centre in layer metres: `[u east, v north]` from the south-west corner; unset, the\nworld's centre (so the node can be added from a menu and moved after).",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "number",
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": null
         },
         "size_m": {
-          "description": "Footprint in metres (width along the shape's x, depth along its y), both > 0.",
+          "description": "Footprint in metres (width along the shape's x, depth along its y), both > 0 (200 m).",
           "type": "array",
           "items": {
             "type": "number",
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": [
+            200.0,
+            200.0
+          ]
         },
         "rotation_deg": {
           "description": "Rotation about the centre, degrees clockwise from north (0 = the shape's y points north).",
@@ -4854,14 +4854,18 @@
           "default": 0.0
         },
         "height_range_m": {
-          "description": "Heights the shape's 0..1 maps to, metres: `[low, high]`.",
+          "description": "Heights the shape's 0..1 maps to, metres: `[low, high]` (0..50 m).",
           "type": "array",
           "items": {
             "type": "number",
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": [
+            0.0,
+            50.0
+          ]
         },
         "falloff_m": {
           "description": "Soft edge inside the footprint, metres (≥ 0): the shape's effect fades to nothing over it.",
@@ -4882,12 +4886,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "path",
-        "center_m",
-        "size_m",
-        "height_range_m"
-      ],
       "$defs": {
         "PlaceOp": {
           "description": "How a placed shape meets the terrain.",

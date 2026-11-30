@@ -138,11 +138,20 @@ pub fn edge_fade(
 /// Pattern masks: a regular design in world metres (World Creator's Dots / Grid / Stripes
 /// distributions) — fields for scatter, materials or a stamp's `t`.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    Default,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Pattern {
     /// Discs of radius `width_m` on a `period_m` grid.
+    #[default]
     Dots,
     /// Lines of `width_m` along both axes every `period_m`.
     Grid,
@@ -212,11 +221,20 @@ pub fn pattern_mask(
 
 /// Whole-terrain actions (World Creator's Flip X / Flip Y / Rot Left / Rot Right / Flatten).
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    Default,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum TerrainAction {
     /// Mirror east ↔ west.
+    #[default]
     FlipX,
     /// Mirror north ↔ south.
     FlipY,

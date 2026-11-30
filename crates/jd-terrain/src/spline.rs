@@ -103,16 +103,6 @@ pub fn apply_spline(
     spacing_m: [f32; 2],
     p: &SplineParams,
 ) -> JdResult<(Heightfield, Heightfield)> {
-    if p.points.len() < 2
-        || p.points
-            .iter()
-            .any(|q| !q[0].is_finite() || !q[1].is_finite())
-    {
-        return Err(JdError::invalid(
-            "points",
-            "need at least two finite points",
-        ));
-    }
     if !(p.width_m > 0.0 && p.width_m.is_finite()) {
         return Err(JdError::invalid("width_m", "must be positive"));
     }
@@ -124,6 +114,23 @@ pub fn apply_spline(
         if !(v >= 0.0 && v.is_finite()) {
             return Err(JdError::invalid(name, "must be finite and ≥ 0"));
         }
+    }
+    // No line drawn yet (added from a menu): the terrain passes, the corridor mask is empty — its
+    // other settings checked all the same.
+    if p.points.is_empty() {
+        let mut none = h.clone();
+        none.fill_with(|_, _| 0.0);
+        return Ok((h.clone(), none));
+    }
+    if p.points.len() < 2
+        || p.points
+            .iter()
+            .any(|q| !q[0].is_finite() || !q[1].is_finite())
+    {
+        return Err(JdError::invalid(
+            "points",
+            "need at least two finite points",
+        ));
     }
     if !spacing_m.iter().all(|s| *s > 0.0 && s.is_finite()) {
         return Err(JdError::invalid(

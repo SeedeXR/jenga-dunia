@@ -104,6 +104,20 @@ test.describe("new terrain nodes against the real core", () => {
     await wire(page, node("jd.erosion.glacier@1"), node("jd.analysis.sunlight@1"));
     await wire(page, node("jd.analysis.sunlight@1"), sunOut);
     await evaluated();
+    // Every kind that had required params (nothing to add them with) is added from the menu now.
+    for (const kind of ["jd.filter.inflate@1", "jd.filter.action@1", "jd.mask.class@1", "jd.math.curve@1", "jd.pattern@1", "jd.input.heightmap@1", "jd.shape.polygon@1", "jd.shape.primitive@1", "jd.shape.stamp@1"]) {
+      const before = await logCount(page, "graph.add_node: ok");
+      await page.getByTestId("graph-kind").selectOption(kind);
+      await page.getByTestId("graph-add").click();
+      await expect.poll(() => logCount(page, "graph.add_node: ok")).toBeGreaterThan(before);
+      await expect(node(kind)).toHaveCount(1);
+      // Out again: an unwired side node (a file node with no file) must not linger in later evaluations.
+      await fitView(page, node(kind));
+      await selectNode(node(kind));
+      await page.getByTestId("graph-remove").click();
+      await expect(node(kind)).toHaveCount(0);
+    }
+    await expect(page.getByTestId("log")).not.toContainText("graph.add_node: E_");
     // The published sunlight layer is real data, relative to flat open ground: never negative,
     // above 1 on slopes facing the sun, not flat.
     const stats = await layerStats(core, "sun");

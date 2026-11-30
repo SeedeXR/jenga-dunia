@@ -5130,6 +5130,110 @@ pub mod graph {
         }
 
         #[test]
+        fn every_node_kind_can_be_added_bare_and_every_chain_node_evaluates() {
+            // The desktop's Add and the stack's + send a kind and no params: every kind must be
+            // added that way, and every chain node (in → out) spliced bare must evaluate — save
+            // the file-based stamp, which says what it needs. 100 m cells: lava's 12-hour default
+            // eruption runs out of steps on fine cells (it says so: shorten duration_s).
+            use crate::envelope::Status;
+            let reg = Registry::with_builtins();
+            let dir = tempfile::tempdir().expect("tmp");
+            let ctx = Context::default();
+            let world = jd_types::WorldSettings {
+                resolution_px: [64, 64],
+                extent_m: [6400.0, 6400.0],
+                tile_size: 64,
+                halo: 8,
+                ..Default::default()
+            };
+            let made = call(
+                &reg,
+                &ctx,
+                "project.create",
+                serde_json::json!({ "path": dir.path().join("k.jdproj"), "name": "K", "world": world }),
+            );
+            assert_eq!(made.status, Status::Ok, "{:?}", made.error);
+            let kinds = call(&reg, &ctx, "graph.kinds", serde_json::json!({}))
+                .result
+                .expect("kinds");
+            let kinds = kinds.as_array().expect("array");
+            assert!(kinds.len() > 60);
+            let mut chain = Vec::new();
+            for k in kinds {
+                let kind = k["kind"].as_str().expect("kind");
+                let r = call(
+                    &reg,
+                    &ctx,
+                    "graph.add_node",
+                    serde_json::json!({ "kind": kind }),
+                );
+                assert_eq!(
+                    r.status,
+                    Status::Ok,
+                    "{kind} cannot be added bare: {:?}",
+                    r.error
+                );
+                let gone = call(
+                    &reg,
+                    &ctx,
+                    "graph.remove_node",
+                    serde_json::json!({ "id": r.result.expect("id")["id"] }),
+                );
+                assert_eq!(gone.status, Status::Ok, "{kind}: {:?}", gone.error);
+                let port = |side: &str, name: &str| {
+                    k[side]
+                        .as_array()
+                        .is_some_and(|ps| ps.iter().any(|p| p["name"] == name))
+                };
+                if port("inputs", "in") && port("outputs", "out") && !kind.starts_with("jd.output.")
+                {
+                    chain.push(kind.to_owned());
+                }
+            }
+            assert!(chain.len() > 30, "{chain:?}");
+            for kind in &chain {
+                let r = call(
+                    &reg,
+                    &ctx,
+                    "graph.splice",
+                    serde_json::json!({ "layer": "height", "kind": kind }),
+                );
+                assert_eq!(r.status, Status::Ok, "{kind}: {:?}", r.error);
+                let id = r.result.expect("spliced")["id"].clone();
+                let e = call(&reg, &ctx, "graph.evaluate", serde_json::json!({}));
+                if kind == "jd.shape.stamp@1" {
+                    let err = e.error.expect("a stamp needs its file");
+                    assert!(
+                        err.message.contains("path") || err.message.contains("file"),
+                        "{kind}: {err:?}"
+                    );
+                } else {
+                    // Inputs other than `in` (a blend's `b`, a bomber's `stamp`) are optional or
+                    // reported as missing, never a crash.
+                    assert!(
+                        e.status == Status::Ok
+                            || e.error
+                                .as_ref()
+                                .is_some_and(|x| x.code == ErrorCode::E_GRAPH_MISSING_INPUT),
+                        "{kind} spliced bare: {:?}",
+                        e.error
+                    );
+                }
+                assert_eq!(
+                    call(
+                        &reg,
+                        &ctx,
+                        "graph.unsplice",
+                        serde_json::json!({ "id": id })
+                    )
+                    .status,
+                    Status::Ok,
+                    "{kind}"
+                );
+            }
+        }
+
+        #[test]
         fn region_exports_cut_the_world_and_move_the_tie_point() {
             use crate::envelope::Status;
             let reg = Registry::with_builtins();

@@ -3414,3 +3414,139 @@ fn capture_sea() {
     });
     render(&mut h).save(&out).expect("save png");
 }
+
+/// The Export panel's new options, clicked in the window against a real engine: roads, cliffs and
+/// navigation into the engine folder, a region (centred) into the mesh and the heightmap, and a
+/// malformed region refused in the log instead of exporting the whole world.
+#[test]
+fn the_export_panel_sends_roads_cliffs_navigation_and_a_region() {
+    use eframe::egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let dir = tempfile::tempdir().unwrap();
+    let server = engine(dir.path());
+    // What a user would have built: a road, its corridor published as a layer to keep walkers off
+    // (a walkable node's `blocked` marks only water, holes and paint; this world has none).
+    let op = |op: &str, p: Value| -> Value {
+        let r = server.invoke(Request::new(op, p));
+        assert!(r.error.is_none(), "{op}: {:?}", r.error);
+        r.result.unwrap()
+    };
+    let road = op("graph.splice", json!({ "layer": "height", "kind": "jd.terrain.spline@1", "params": { "points": [[200.0, 300.0], [1800.0, 900.0]], "width_m": 8.0 } }))["id"].clone();
+    let out = op(
+        "graph.add_node",
+        json!({ "kind": "jd.output.height@1", "params": { "layer": "road_corridor" } }),
+    )["id"]
+        .clone();
+    op(
+        "graph.connect",
+        json!({ "from": road, "from_port": "mask", "to": out, "to_port": "in" }),
+    );
+    op("graph.evaluate", json!({}));
+    let mut h = window(server);
+    settle(&mut h, |a| a.viewport.info().is_some());
+    let exports = dir.path().join("Kit.jdproj/exports");
+
+    // Engine export with roads, cliffs from 25° and navigation blocked by the road's corridor.
+    tap(&mut h, Some(Role::CheckBox), "Export roads");
+    tap(&mut h, Some(Role::CheckBox), "Export cliffs");
+    fill(&mut h, "Cliff slope", "25");
+    h.get(by().role(Role::ComboBox).label("Navigation"))
+        .scroll_to_me();
+    h.run_steps(4);
+    h.get(by().role(Role::ComboBox).label("Navigation")).click();
+    h.run();
+    h.get_all(by().label("road_corridor"))
+        .last()
+        .unwrap()
+        .click();
+    h.run_steps(2);
+    h.get_all(by().role(Role::Button).label("Export"))
+        .next()
+        .unwrap()
+        .click();
+    h.run_steps(1);
+    settle(&mut h, |a| {
+        a.log_lines()
+            .any(|l| l.text.starts_with("terrain.export_profile: "))
+    });
+    assert!(
+        h.state()
+            .log_lines()
+            .any(|l| l.text.starts_with("terrain.export_profile: ok"))
+    );
+    for f in [
+        "roads.fbx",
+        "roads.json",
+        "cliffs.fbx",
+        "cliffs.json",
+        "nav.json",
+        "heightmap.r16",
+    ] {
+        assert!(
+            exports.join("unity").join(f).exists(),
+            "unity/{f} not written"
+        );
+    }
+    let nav: Value =
+        serde_json::from_slice(&std::fs::read(exports.join("unity/nav.json")).unwrap()).unwrap();
+    assert!(
+        nav["boxes"].as_array().is_some_and(|b| !b.is_empty()),
+        "{nav}"
+    );
+
+    // A region, the mesh centred on itself: the sidecar says so; the heightmap holds the region.
+    fill(&mut h, "Export region", "500, 500, 1500, 1500");
+    tap(&mut h, Some(Role::CheckBox), "Centre the region mesh");
+    h.get_all(by().role(Role::Button).label("Export"))
+        .nth(1)
+        .unwrap()
+        .click();
+    h.run_steps(1);
+    settle(&mut h, |a| {
+        a.log_lines()
+            .any(|l| l.text.starts_with("terrain.export_mesh: "))
+    });
+    let side: Value = serde_json::from_slice(
+        &std::fs::read(exports.join("terrain.glb.jd-region.json")).expect("region sidecar"),
+    )
+    .unwrap();
+    assert_eq!(
+        (side["centred"].as_bool(), side["region_m"].clone()),
+        (Some(true), json!([500.0, 500.0, 1500.0, 1500.0]))
+    );
+    tap(&mut h, None, "Export heightmap");
+    settle(&mut h, |a| {
+        a.log_lines()
+            .any(|l| l.text.starts_with("terrain.export_heightmap: "))
+    });
+    let hm: Value = serde_json::from_slice(
+        &std::fs::read(exports.join("height.exr.jd-height.json")).expect("sidecar"),
+    )
+    .unwrap();
+    // 8 m cells: 500 … 1500 m is cells 62 … 188.
+    assert_eq!(hm["size_px"], json!([126, 126]), "{hm}");
+
+    // A cliff slope that is not a number is refused, not exported as 60°.
+    fill(&mut h, "Cliff slope", "4o");
+    h.get_all(by().role(Role::Button).label("Export"))
+        .next()
+        .unwrap()
+        .click();
+    h.run_steps(2);
+    assert!(
+        h.state()
+            .log_lines()
+            .any(|l| l.text.contains("cliff slope `4o`"))
+    );
+    fill(&mut h, "Cliff slope", "25");
+
+    // A malformed region is refused, not exported as the whole world.
+    fill(&mut h, "Export region", "500, 500, 1500");
+    tap(&mut h, None, "Export heightmap");
+    h.run_steps(2);
+    assert!(
+        h.state()
+            .log_lines()
+            .any(|l| l.text.contains("four numbers u0, v0, u1, v1"))
+    );
+}

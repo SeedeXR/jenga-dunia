@@ -451,6 +451,37 @@ struct ExportPanel {
     mesh: String,
     sky: String,
     frames: String,
+    /// Engine export: road ribbons, cliff meshes (from this slope, degrees), navigation blocked
+    /// by this layer, tiles sharing their border row.
+    roads: bool,
+    cliffs: bool,
+    cliff_slope: String,
+    nav: Option<String>,
+    shared_edges: bool,
+    /// Heightmap and mesh exports: only this rectangle, "u0, v0, u1, v1" metres from the south-west
+    /// corner (empty: the whole world); the mesh centred on itself or in the world's frame.
+    region: String,
+    region_centred: bool,
+}
+
+/// The Region field: empty is the whole world; else four numbers `u0, v0, u1, v1` (metres).
+fn region_of(text: &str) -> Result<Option<[f64; 4]>, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let v: Vec<f64> = t
+        .split([',', ' '])
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("region `{t}`: four numbers u0, v0, u1, v1 in metres"))?;
+    match v.as_slice() {
+        [a, b, c, d] if v.iter().all(|x| x.is_finite()) => Ok(Some([*a, *b, *c, *d])),
+        _ => Err(format!(
+            "region `{t}`: four numbers u0, v0, u1, v1 in metres"
+        )),
+    }
 }
 
 impl Default for ExportPanel {
@@ -463,6 +494,13 @@ impl Default for ExportPanel {
             mesh: "terrain.glb".into(),
             sky: "sky.exr".into(),
             frames: "24".into(),
+            roads: false,
+            cliffs: false,
+            cliff_slope: "60".into(),
+            nav: None,
+            shared_edges: true,
+            region: String::new(),
+            region_centred: false,
         }
     }
 }
@@ -2525,6 +2563,10 @@ impl StudioApp {
             .cloned()
             .collect();
         let e = &mut self.export;
+        // A navigation layer that went away (removed, renamed, another project) is not sent.
+        if e.nav.as_ref().is_some_and(|n| !holes_options.contains(n)) {
+            e.nav = None;
+        }
         let mut act: Option<&str> = None;
         look::field(ui, "File", |ui| {
             if look::icon_button(
@@ -2539,6 +2581,10 @@ impl StudioApp {
             }
             look::input(ui, &mut e.path, 112.0, "", "Export file")
                 .on_hover_text("Relative paths go to the project's exports/ directory");
+        });
+        look::field(ui, "Region", |ui| {
+            look::input(ui, &mut e.region, 112.0, "whole world", "Export region")
+                .on_hover_text("Only this rectangle, at full resolution: u0, v0, u1, v1 in metres from the world's south-west corner (empty: the whole world). The heightmap's georeference moves with it; the mesh lands where the whole-world mesh has it");
         });
         ui.add_space(4.0);
         if look::wide_button(ui, "upload", "Export heightmap", false, has_layer && idle).clicked() {
@@ -2577,11 +2623,39 @@ impl StudioApp {
                 .on_hover_text("Unity Terrain (RAW 16-bit + weightmaps) or Unreal Landscape (PNG16 + weightmaps), with the material stack as materials.json")
                 .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "Engine"));
         });
+        look::field(ui, "Roads", |ui| {
+            look::checkbox(ui, &mut e.roads, "Export roads").on_hover_text("Every placed flatten spline as a road ribbon 5 cm above the landscape: roads.fbx / roads.glb with roads.json, placed by the import script");
+        });
+        look::field(ui, "Cliffs", |ui| {
+            look::input(ui, &mut e.cliff_slope, 40.0, "", "Cliff slope")
+                .on_hover_text("Faces at least this steep, degrees");
+            look::checkbox(ui, &mut e.cliffs, "Export cliffs").on_hover_text("Steep faces meshed apart and pushed out into overhangs (cliffs.fbx / cliffs.glb); the heightmap becomes the base heightfield, lowered under them");
+        });
+        look::field(ui, "Navigation", |ui| {
+            egui::ComboBox::from_id_salt("export-nav")
+                .width(112.0)
+                .selected_text(RichText::new(e.nav.as_deref().unwrap_or("none")).size(12.0))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut e.nav, None, "none");
+                    for l in &holes_options {
+                        ui.selectable_value(&mut e.nav, Some(l.clone()), l);
+                    }
+                })
+                .response
+                .on_hover_text("A 0..1 layer (a walkable node's `blocked`, a painted mask) whose cells ≥ 0.5 no one may walk: nav.json boxes for the engine's navmesh, which judges slope itself")
+                .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "Navigation"));
+        });
+        look::field(ui, "Shared edges", |ui| {
+            look::checkbox(ui, &mut e.shared_edges, "Tiles share edges").on_hover_text("Tiled exports: neighbouring tiles repeat their border row so the seams meet (Unity's 2ⁿ+1 neighbours); off, plain cuts the engine must weld");
+        });
         look::field(ui, "Mesh", |ui| {
             if look::button(ui, Some("upload"), "Export", false, has_layer && idle).clicked() {
                 act = Some("mesh");
             }
             look::input(ui, &mut e.mesh, 96.0, "", "Mesh file").on_hover_text("exports/<file>: .glb (materials baked into its textures), .fbx, .obj, .stl, .ply, .usda, .usdz");
+        });
+        look::field(ui, "Region pivot", |ui| {
+            look::checkbox(ui, &mut e.region_centred, "Centre the region mesh").on_hover_text("A region mesh centred on itself (its own pivot, as a streamed tile wants) instead of in the world's frame; <file>.jd-region.json says where it goes and the import scripts place it");
         });
         look::field(ui, "HDRI", |ui| {
             if look::button(ui, Some("upload"), "Bake", false, has_project && idle).clicked() {
@@ -2640,6 +2714,26 @@ impl StudioApp {
                 if let Some(h) = &holes {
                     params["holes"] = json!(h);
                 }
+                if self.export.roads {
+                    params["roads"] = json!(true);
+                }
+                if self.export.cliffs {
+                    // Not a number: refused, as the region is, never a silent 60°.
+                    let Ok(slope) = self.export.cliff_slope.trim().parse::<f64>() else {
+                        let typed = self.export.cliff_slope.trim().to_owned();
+                        return self.log(
+                            format!("cliff slope `{typed}`: degrees, a number"),
+                            Level::Error,
+                        );
+                    };
+                    params["cliffs"] = json!({ "min_slope_deg": slope });
+                }
+                if let Some(b) = &self.export.nav {
+                    params["nav"] = json!({ "blocked": b });
+                }
+                if tiles > 1 && !self.export.shared_edges {
+                    params["shared_edges"] = json!(false);
+                }
                 // The project's caves go along: their meshes, their mouths merged into holes.png.
                 if !self.cave_nodes().is_empty() {
                     params["caves"] = json!(true);
@@ -2664,6 +2758,14 @@ impl StudioApp {
                 });
                 if let Some(h) = open {
                     params["holes"] = json!(h);
+                }
+                match region_of(&self.export.region) {
+                    Err(e) => return self.log(e, Level::Error),
+                    Ok(Some(r)) => {
+                        params["region_m"] = json!(r);
+                        params["region_centred"] = json!(self.export.region_centred);
+                    }
+                    Ok(None) => {}
                 }
                 self.invoke(Tag::Export, "terrain.export_mesh", params);
             }
@@ -5433,6 +5535,10 @@ impl StudioApp {
     /// resolution is evaluated first.
     fn export_heightmap(&mut self, path: String) {
         let format = format_for(&path);
+        let region = match region_of(&self.export.region) {
+            Err(e) => return self.log(e, Level::Error),
+            Ok(r) => r,
+        };
         let live = self.layer.as_deref().is_some_and(|l| l.contains("#lod"));
         let mut steps: Vec<Step> = Vec::new();
         if live {
@@ -5443,7 +5549,12 @@ impl StudioApp {
         steps.push(Box::new(move |_| {
             Some(Self::request(
                 "terrain.export_heightmap",
-                json!({ "layer": "height", "path": path, "format": format }),
+                match region {
+                    Some(r) => {
+                        json!({ "layer": "height", "path": path, "format": format, "region_m": r })
+                    }
+                    None => json!({ "layer": "height", "path": path, "format": format }),
+                },
             ))
         }));
         self.chain(steps);
@@ -7005,7 +7116,11 @@ fn stack_kinds(kinds: &[Value]) -> Vec<String> {
             let ready = k["param_schema"]["required"]
                 .as_array()
                 .is_none_or(Vec::is_empty);
-            has("inputs", "in") && has("outputs", "out") && ready
+            // An output publishes a layer; it is not one (spliced, it would publish `height` twice).
+            let output = k["kind"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("jd.output."));
+            has("inputs", "in") && has("outputs", "out") && ready && !output
         })
         .filter_map(|k| k["kind"].as_str().map(str::to_owned))
         .collect()
@@ -7103,6 +7218,20 @@ mod tests {
             json!({ "kind": "jd.noise.fbm@1", "inputs": [], "outputs": [port("out")], "param_schema": {} }),
         ];
         assert_eq!(stack_kinds(&kinds), ["jd.filter.terrace@1"]);
+    }
+
+    #[test]
+    fn the_region_field_reads_four_numbers_or_the_whole_world() {
+        assert_eq!(region_of(""), Ok(None));
+        assert_eq!(
+            region_of(" 100, 200 ,300,400 "),
+            Ok(Some([100.0, 200.0, 300.0, 400.0]))
+        );
+        assert_eq!(
+            region_of("100 200 300 400"),
+            Ok(Some([100.0, 200.0, 300.0, 400.0]))
+        );
+        assert!(region_of("100,200,300").is_err() && region_of("a,b,c,d").is_err());
     }
 
     #[test]

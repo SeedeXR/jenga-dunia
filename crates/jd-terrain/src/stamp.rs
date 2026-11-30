@@ -31,14 +31,18 @@ pub enum PlaceOp {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Placement {
-    /// Centre in layer metres: `[u east, v north]` from the south-west corner.
-    pub center_m: [f32; 2],
-    /// Footprint in metres (width along the shape's x, depth along its y), both > 0.
+    /// Centre in layer metres: `[u east, v north]` from the south-west corner; unset, the
+    /// world's centre (so the node can be added from a menu and moved after).
+    #[serde(default)]
+    pub center_m: Option<[f32; 2]>,
+    /// Footprint in metres (width along the shape's x, depth along its y), both > 0 (200 m).
+    #[serde(default = "d_place_size")]
     pub size_m: [f32; 2],
     /// Rotation about the centre, degrees clockwise from north (0 = the shape's y points north).
     #[serde(default)]
     pub rotation_deg: f32,
-    /// Heights the shape's 0..1 maps to, metres: `[low, high]`.
+    /// Heights the shape's 0..1 maps to, metres: `[low, high]` (0..50 m).
+    #[serde(default = "d_place_height")]
     pub height_range_m: [f32; 2],
     /// Soft edge inside the footprint, metres (≥ 0): the shape's effect fades to nothing over it.
     #[serde(default)]
@@ -53,10 +57,19 @@ pub struct Placement {
 fn one() -> f32 {
     1.0
 }
+fn d_place_size() -> [f32; 2] {
+    [200.0, 200.0]
+}
+fn d_place_height() -> [f32; 2] {
+    [0.0, 50.0]
+}
 
 impl Placement {
     fn validate(&self) -> JdResult<()> {
-        if !self.center_m.iter().all(|c| c.is_finite()) {
+        if !self
+            .center_m
+            .is_none_or(|c| c.iter().all(|v| v.is_finite()))
+        {
             return Err(JdError::invalid("center_m", "must be finite"));
         }
         if !self.size_m.iter().all(|s| *s > 0.0 && s.is_finite()) {
@@ -76,12 +89,15 @@ impl Placement {
 }
 
 /// The primitive shapes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, Default,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Primitive {
     /// Linear cone: 1 at the centre, 0 at the edge.
     Cone,
     /// Rounded dome (half a cosine).
+    #[default]
     Dome,
     /// Flat top of `plateau` × radius, then a cosine slope to the edge.
     Plateau,
@@ -96,6 +112,7 @@ pub enum Primitive {
 #[serde(deny_unknown_fields)]
 pub struct PrimitiveParams {
     /// Which shape.
+    #[serde(default)]
     pub shape: Primitive,
     /// Placement.
     #[serde(flatten)]
@@ -175,7 +192,10 @@ fn place_into(
             "sample spacing must be positive",
         ));
     }
-    let (cu, cv) = (place.center_m[0], place.center_m[1]);
+    let [cu, cv] = place.center_m.unwrap_or([
+        out.width() as f32 * spacing_m[0] / 2.0,
+        out.height() as f32 * spacing_m[1] / 2.0,
+    ]);
     let (hw, hd) = (place.size_m[0] * 0.5, place.size_m[1] * 0.5);
     let rot = place.rotation_deg.to_radians();
     let (sr, cr) = (rot.sin(), rot.cos());
@@ -234,9 +254,12 @@ fn place_into(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PolygonParams {
-    /// Corners in layer metres `[u east, v north]`, in order (≥ 3, any winding; the last joins the first).
+    /// Corners in layer metres `[u east, v north]`, in order (≥ 3, any winding; the last joins the
+    /// first). None yet (as added from a menu, before it is drawn): the terrain passes unchanged.
+    #[serde(default)]
     pub points: Vec<[f32; 2]>,
     /// The height the polygon takes, metres (what `op` combines with the terrain).
+    #[serde(default)]
     pub height_m: f32,
     /// Soft edge outside the outline, metres (≥ 0): the effect fades to nothing over it.
     #[serde(default)]
@@ -285,12 +308,6 @@ pub fn place_polygon(
     spacing_m: [f32; 2],
     p: &PolygonParams,
 ) -> JdResult<Heightfield> {
-    if p.points.len() < 3 || !p.points.iter().all(|c| c.iter().all(|v| v.is_finite())) {
-        return Err(JdError::invalid(
-            "points",
-            "need at least three finite corners",
-        ));
-    }
     if !p.height_m.is_finite()
         || !(p.falloff_m >= 0.0 && p.falloff_m.is_finite())
         || !(0.0..=1.0).contains(&p.opacity)
@@ -298,6 +315,16 @@ pub fn place_polygon(
         return Err(JdError::invalid(
             "height_m",
             "height finite, falloff ≥ 0, opacity within 0..=1",
+        ));
+    }
+    // No outline drawn yet (added from a menu): the terrain passes, its settings checked.
+    if p.points.is_empty() {
+        return Ok(h.clone());
+    }
+    if p.points.len() < 3 || !p.points.iter().all(|c| c.iter().all(|v| v.is_finite())) {
+        return Err(JdError::invalid(
+            "points",
+            "need at least three finite corners",
         ));
     }
     if !spacing_m.iter().all(|s| *s > 0.0 && s.is_finite()) {
@@ -567,7 +594,7 @@ pub fn bomb_placements(
         }
         let size = p.size_m[0] + (p.size_m[1] - p.size_m[0]) * s;
         out.push(Placement {
-            center_m: [u, v],
+            center_m: Some([u, v]),
             size_m: [size, size],
             rotation_deg: if p.rotate { rot * 360.0 } else { 0.0 },
             height_range_m: [0.0, p.height_m[0] + (p.height_m[1] - p.height_m[0]) * hgt],
@@ -600,7 +627,7 @@ mod tests {
         assert_eq!(all.len(), 400);
         assert!(all.iter().all(|q| (20.0..=60.0).contains(&q.size_m[0])
             && (2.0..=8.0).contains(&q.height_range_m[1])
-            && (0.0..1000.0).contains(&q.center_m[0])));
+            && (0.0..1000.0).contains(&q.center_m.expect("placed")[0])));
         assert_eq!(
             all,
             bomb_placements(&p, [1000.0, 1000.0], None).expect("again"),
@@ -610,7 +637,8 @@ mod tests {
         let west = |u: f32, _: f32| if u < 500.0 { 1.0 } else { 0.0 };
         let thin = bomb_placements(&p, [1000.0, 1000.0], Some(&west)).expect("thin");
         assert!(
-            thin.iter().all(|q| q.center_m[0] < 500.0) && (150..=250).contains(&thin.len()),
+            thin.iter().all(|q| q.center_m.expect("placed")[0] < 500.0)
+                && (150..=250).contains(&thin.len()),
             "{}",
             thin.len()
         );
@@ -627,7 +655,9 @@ mod tests {
         .expect("grid");
         let sw = grid
             .iter()
-            .filter(|q| q.center_m[0] < 500.0 && q.center_m[1] < 500.0)
+            .filter(|q| {
+                q.center_m.expect("placed")[0] < 500.0 && q.center_m.expect("placed")[1] < 500.0
+            })
             .count();
         assert_eq!(sw, 25);
         assert!(
@@ -700,7 +730,7 @@ mod tests {
     }
     fn place(op: PlaceOp) -> Placement {
         Placement {
-            center_m: [325.0, 325.0], // the centre of cell (32, 32) at 10 m cells
+            center_m: Some([325.0, 325.0]), // the centre of cell (32, 32) at 10 m cells
             size_m: [200.0, 200.0],
             rotation_deg: 0.0,
             height_range_m: [0.0, 50.0],
