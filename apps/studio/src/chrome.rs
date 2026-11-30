@@ -190,6 +190,8 @@ pub struct State {
     pub cave: bool,
     /// The spring tool is armed (a click places a spring).
     pub spring: bool,
+    /// What lies under the pointer (`terrain.sample`), when it is over the ground.
+    pub hover: Option<String>,
 }
 
 /// `fill-jd-bg-1/80` and friends: a token at an opacity.
@@ -234,7 +236,10 @@ pub fn show(ui: &mut Ui, rect: Rect, st: &State) -> Option<Action> {
     if let Some(range) = st.range_m {
         ruler(ui, rect, range, st.sea_m);
     }
-    hints(ui, rect, st);
+    let hinted = hints(ui, rect, st);
+    if let Some(text) = &st.hover {
+        readout(ui, rect, text, hinted);
+    }
     // Top left (`top-2 left-2 gap-1`): fit, still, fullscreen, frame.
     let mut x = rect.left() + 8.0;
     for (icon, tip, enabled, act, on) in [
@@ -617,8 +622,22 @@ fn hint_rows(st: &State) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// What lies under the pointer, bottom right on the hints' backdrop — above them when a narrow
+/// viewport would put the two side by side.
+fn readout(ui: &Ui, rect: Rect, text: &str, hinted: Rect) {
+    let g = ui.fonts_mut(|f| f.layout_no_wrap(text.into(), FontId::proportional(10.0), color::FG1));
+    let size = g.size() + vec2(16.0, 8.0);
+    let mut o = Pos2::new(rect.right() - 8.0 - size.x, rect.bottom() - 8.0 - size.y);
+    if o.x < hinted.right() + 8.0 {
+        o.y = hinted.top() - 8.0 - size.y;
+    }
+    let p = ui.painter();
+    p.rect_filled(Rect::from_min_size(o, size), 4.0, alpha(color::BG1, 0.8));
+    p.galley(o + vec2(8.0, 4.0), g, color::FG1);
+}
+
 /// The hints (`bottom-2`, centred): key on the left, what it does on the right.
-fn hints(ui: &Ui, rect: Rect, st: &State) {
+fn hints(ui: &Ui, rect: Rect, st: &State) -> Rect {
     let rows = hint_rows(st);
     let font = FontId::proportional(10.0);
     let lay = |t: &str, c| ui.fonts_mut(|f| f.layout_no_wrap(t.into(), font.clone(), c));
@@ -639,6 +658,7 @@ fn hints(ui: &Ui, rect: Rect, st: &State) {
         p.galley(pos2(o.x + 12.0, y), k, color::FG1);
         p.galley(pos2(o.x + 12.0 + kw + 12.0, y), v, color::FG2);
     }
+    Rect::from_min_size(o, size)
 }
 
 #[cfg(test)]
@@ -661,6 +681,7 @@ mod tests {
             grid,
             cave,
             spring: false,
+            hover: None,
         };
         assert_eq!(
             hint_rows(&st(false, false, false, false))[0],

@@ -5022,6 +5022,83 @@ pub mod graph {
         }
 
         #[test]
+        fn sample_reads_height_slope_and_layers_under_points_as_the_viewport_maps_them() {
+            use crate::envelope::Status;
+            let reg = Registry::with_builtins();
+            let dir = tempfile::tempdir().expect("tmp");
+            let ctx = Context::default();
+            let world = jd_types::WorldSettings {
+                resolution_px: [64, 64],
+                extent_m: [630.0, 630.0],
+                tile_size: 64,
+                halo: 0,
+                ..Default::default()
+            };
+            call(
+                &reg,
+                &ctx,
+                "project.create",
+                serde_json::json!({ "path": dir.path().join("s.jdproj"), "name": "S", "world": world }),
+            );
+            call(&reg, &ctx, "graph.evaluate", serde_json::json!({}));
+            // 63 cells of 10 m: the sample (10, 20) sits at 100 m east, 200 m north.
+            let (want, slope) = ctx
+                .with_layer("height", |hf| {
+                    let (dx, dy) = (
+                        (hf.get(11, 20) - hf.get(9, 20)) / 20.0,
+                        (hf.get(10, 21) - hf.get(10, 19)) / 20.0,
+                    );
+                    Ok((hf.get(10, 20), dx.hypot(dy).atan().to_degrees()))
+                })
+                .expect("height");
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.sample",
+                serde_json::json!({ "points": [[100.0, 200.0], [105.0, 200.0]], "layers": ["height"] }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            let s = &r.result.expect("samples")["samples"];
+            let f = |v: &serde_json::Value| v.as_f64().expect("number") as f32;
+            assert!((f(&s[0]["height_m"]) - want).abs() < 1e-3);
+            assert!((f(&s[0]["slope_deg"]) - slope).abs() < 1e-2);
+            assert_eq!(f(&s[0]["layers"]["height"]), f(&s[0]["height_m"]));
+            // Half a cell east: halfway between the two samples.
+            let half = ctx
+                .with_layer("height", |hf| Ok((hf.get(10, 20) + hf.get(11, 20)) / 2.0))
+                .expect("h");
+            assert!((f(&s[1]["height_m"]) - half).abs() < 1e-3);
+            // On the west edge the slope is one-sided over the one cell it spans; a pick that
+            // rounds past the east rim is clamped onto it, not refused.
+            let (edge, east) = ctx
+                .with_layer("height", |hf| {
+                    let d = (hf.get(1, 20) - hf.get(0, 20)) / 10.0;
+                    let n = (hf.get(0, 21) - hf.get(0, 19)) / 20.0;
+                    Ok((d.hypot(n).atan().to_degrees(), hf.get(63, 20)))
+                })
+                .expect("edge");
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.sample",
+                serde_json::json!({ "points": [[0.0, 200.0], [630.0001, 200.0]], "layers": [] }),
+            );
+            let s = &r.result.expect("edges")["samples"];
+            assert!((f(&s[0]["slope_deg"]) - edge).abs() < 1e-2);
+            assert!((f(&s[1]["height_m"]) - east).abs() < 1e-3);
+            assert_eq!(f(&s[1]["at"][0]), 630.0);
+            for bad in [
+                serde_json::json!({ "points": [[-2.0, 0.0]] }),
+                serde_json::json!({ "points": vec![[1.0, 1.0]; 4097] }),
+            ] {
+                assert_eq!(
+                    call(&reg, &ctx, "terrain.sample", bad).status,
+                    Status::Error
+                );
+            }
+        }
+
+        #[test]
         fn texture_sets_pack_per_engine_on_their_own_and_in_the_engine_profiles() {
             use crate::envelope::Status;
             let reg = Registry::with_builtins();
@@ -5776,6 +5853,39 @@ pub mod terrain {
         /// Layer name.
         #[serde(default = "default_layer")]
         pub layer: String,
+    }
+
+    /// `terrain.sample` params: points on the ground.
+    #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct TerrainSample {
+        /// Points `[u, v]`: metres east of the west edge and north of the south edge (the
+        /// viewport's pick), at most 4096.
+        pub points: Vec<[f32; 2]>,
+        /// The layers to read at each point; default every layer in memory (the last
+        /// evaluation's: masks, water, material masks).
+        #[serde(default)]
+        pub layers: Option<Vec<String>>,
+    }
+
+    /// `terrain.sample` result.
+    #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct Samples {
+        /// One per point, in order.
+        pub samples: Vec<Sample>,
+    }
+
+    /// What lies at one point.
+    #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct Sample {
+        /// The point, metres east and north.
+        pub at: [f32; 2],
+        /// Ground height (the `height` layer, bilinear), metres.
+        pub height_m: f32,
+        /// Steepness from the height's gradient, degrees.
+        pub slope_deg: f32,
+        /// Each layer's value there (bilinear): a mask's 0..1 weight, a water depth in metres.
+        pub layers: std::collections::BTreeMap<String, f32>,
     }
 
     /// `terrain.export_heightmap` params.
@@ -7185,6 +7295,67 @@ pub mod terrain {
             "Statistics and content hash of a layer",
             Scope::ProjectRead,
             |ctx, p| ctx.with_layer(&p.layer, |hf| Ok((info(&p.layer, hf, 0), Vec::new()))),
+        );
+        r.register::<TerrainSample, Samples, _>(
+            "terrain.sample",
+            "What lies under points on the ground — height, slope and every layer's value (masks, material weights, water depth) — for a viewport's hover readout or a script's spot checks; points are metres east and north, sampled bilinearly on the layers' full resolution as the viewport maps them",
+            Scope::ProjectRead,
+            |ctx, p| {
+                if p.points.len() > 4096 {
+                    return Err(JdError::invalid("points", "at most 4096 per call"));
+                }
+                let extent = ctx.with_project(|proj| Ok(proj.doc.world.extent_m.map(|e| e as f32)))?;
+                // A metre's grace at the edges (a pick on the rim rounds past it), then clamped.
+                for pt in &p.points {
+                    if !(pt.iter().all(|c| c.is_finite()) && (-1.0..=extent[0] + 1.0).contains(&pt[0]) && (-1.0..=extent[1] + 1.0).contains(&pt[1])) {
+                        return Err(JdError::invalid("points", format!("{pt:?} is outside the world (0..{} × 0..{} m)", extent[0], extent[1])));
+                    }
+                }
+                let points: Vec<[f32; 2]> = p.points.iter().map(|q| [q[0].clamp(0.0, extent[0]), q[1].clamp(0.0, extent[1])]).collect();
+                // The viewport's mapping: the field's first and last samples sit on the edges.
+                let cell = |hf: &jd_terrain::Heightfield, [u, v]: [f32; 2]| {
+                    let (w, h) = (hf.width().max(2) - 1, hf.height().max(2) - 1);
+                    (u / extent[0] * w as f32, v / extent[1] * h as f32, [extent[0] / w as f32, extent[1] / h as f32])
+                };
+                let bilinear = |hf: &jd_terrain::Heightfield, x: f32, y: f32| {
+                    let (mx, my) = ((hf.width() - 1) as f32, (hf.height() - 1) as f32);
+                    let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my));
+                    let (x0, y0) = (x.floor() as u32, y.floor() as u32);
+                    let (x1, y1) = ((x0 + 1).min(hf.width() - 1), (y0 + 1).min(hf.height() - 1));
+                    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+                    let row = |y| hf.get(x0, y) + (hf.get(x1, y) - hf.get(x0, y)) * fx;
+                    row(y0) + (row(y1) - row(y0)) * fy
+                };
+                let mut samples: Vec<Sample> = ctx.with_layer("height", |hf| {
+                    let (mx, my) = ((hf.width() - 1) as f32, (hf.height() - 1) as f32);
+                    Ok(points.iter().map(|&at| {
+                        let (x, y, sp) = cell(hf, at);
+                        // Central differences, one-sided at the edges (over the distance actually spanned).
+                        let (x0, x1, y0, y1) = ((x - 1.0).max(0.0), (x + 1.0).min(mx), (y - 1.0).max(0.0), (y + 1.0).min(my));
+                        let dx = (bilinear(hf, x1, y) - bilinear(hf, x0, y)) / ((x1 - x0).max(1e-6) * sp[0]);
+                        let dy = (bilinear(hf, x, y1) - bilinear(hf, x, y0)) / ((y1 - y0).max(1e-6) * sp[1]);
+                        Sample { at, height_m: bilinear(hf, x, y), slope_deg: dx.hypot(dy).atan().to_degrees(), layers: Default::default() }
+                    }).collect())
+                })?;
+                let names = match &p.layers {
+                    Some(l) => l.clone(),
+                    None => ctx.layer_names()?.into_iter().filter(|n| n != "height" && !n.contains('#')).collect(),
+                };
+                for name in names {
+                    let read = ctx.with_layer(&name, |hf| {
+                        for s in &mut samples {
+                            let (x, y, _) = cell(hf, s.at);
+                            s.layers.insert(name.clone(), bilinear(hf, x, y));
+                        }
+                        Ok(())
+                    });
+                    // A named layer must exist; one of "all" may go while an evaluation replaces it.
+                    if p.layers.is_some() {
+                        read?;
+                    }
+                }
+                Ok((Samples { samples }, Vec::new()))
+            },
         );
         r.register::<TerrainMeasure, jd_terrain::Fingerprint, _>(
             "terrain.measure",

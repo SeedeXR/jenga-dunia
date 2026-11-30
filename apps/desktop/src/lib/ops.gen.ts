@@ -2147,6 +2147,31 @@ export type RockFile = {
 
 export type TerrainRocksResult = RockFile[];
 
+export type TerrainSampleRequest = {
+  /** Points `[u, v]`: metres east of the west edge and north of the south edge (the
+viewport's pick), at most 4096. */
+  "points": ([number, number])[];
+  /** The layers to read at each point; default every layer in memory (the last
+evaluation's: masks, water, material masks). */
+  "layers"?: string[] | null;
+};
+
+export type Sample = {
+  /** The point, metres east and north. */
+  "at": [number, number];
+  /** Ground height (the `height` layer, bilinear), metres. */
+  "height_m": number;
+  /** Steepness from the height's gradient, degrees. */
+  "slope_deg": number;
+  /** Each layer's value there (bilinear): a mask's 0..1 weight, a water depth in metres. */
+  "layers": Record<string, number>;
+};
+
+export type TerrainSampleResult = {
+  /** One per point, in order. */
+  "samples": Sample[];
+};
+
 export type RockParams = {
   /** Seed: the same seed is the same rock. */
   "seed"?: number;
@@ -3509,6 +3534,8 @@ export interface JdOps {
   "terrain.preview": { request: TerrainPreviewRequest; result: TerrainPreviewResult };
   /** Generate seeded, faceted boulders as .glb meshes (icosphere squashed and displaced by value noise, flat base, flat shading) — scatter proxies and props */
   "terrain.rocks": { request: TerrainRocksRequest; result: TerrainRocksResult };
+  /** What lies under points on the ground — height, slope and every layer's value (masks, material weights, water depth) — for a viewport's hover readout or a script's spot checks; points are metres east and north, sampled bilinearly on the layers' full resolution as the viewport maps them */
+  "terrain.sample": { request: TerrainSampleRequest; result: TerrainSampleResult };
   /** Scatter instance points over the world from a 0..1 density mask layer (stratified jittered grid, deterministic by seed): write CSV / JSON / GLB instances to `path`, or return the points when `path` is omitted */
   "terrain.scatter": { request: TerrainScatterRequest; result: TerrainScatterResult };
   /** Statistics and content hash of a layer */

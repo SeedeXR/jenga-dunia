@@ -21,10 +21,10 @@ Owner, 2026-11-30: "do all 8" (after the Terrain3D comparison: TokisanGames/Terr
 | T1 | 2 | texture packer: `textures.pack` (albedo+height, Unity mask map MOHS, Unreal ORM, normal DX↔GL); texture sets take height/roughness/ao/metallic; profiles write the packs | done |
 | T2 | 1 | landscape materials: Unity URP/HDRP Terrain Lit with height blend (≤4 layers) + mask maps; Unreal generated landscape material (LandscapeLayerBlend, height blend) + layer infos; headless checks | done |
 | T3 | 3 | anti-tiling: detiling (per-cell rotation), two scales, macro variation, cliff projection — Studio shader, Unreal material, Blender material (box projection); Unity built-in: noted | done (Blender: baked maps never repeat — nothing to do) |
-| T4 | 4 | colour (tint) + wetness: `blend: multiply` rows (tint = coloured, wet = grey 0.73 + roughness 0.4) masked by `jd.hydrology.wet_ground@1` or a painted mask; viewport + GLB baked, Unreal LandscapeLayerSample multiply, Unity warns | done (uncommitted until review-fix gates pass) |
+| T4 | 4 | colour (tint) + wetness: `blend: multiply` rows (tint = coloured, wet = grey 0.73 + roughness 0.4) masked by `jd.hydrology.wet_ground@1` or a painted mask; viewport + GLB baked, Unreal LandscapeLayerSample multiply, Unity warns | done (1100f9b) |
 | T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | todo |
 | T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | todo |
-| T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | todo |
+| T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | done (uncommitted) |
 | T8 | 8 | walkable mask: `jd.mask.walkable@1` (slope, water, holes, paint) → Unity NavMeshModifierVolume / Unreal NavModifierVolume; headless checks | todo |
 | T9 | addendum | sculpt feel (from the release's editor scripts): two-point ramp (drawable, ramps only along the stroke), Shift = smooth / Ctrl = invert while sculpting, brush falloff gamma | todo |
 | T10 | addendum | import sanity: warn when a heightmap's max is ≤ 2 m (0–1 normalised; scale it), height scale/offset on import | todo |
@@ -74,3 +74,6 @@ engine, docs, figures viewed, /code-review + /ponytail-review, gates, push after
   0.091) = 0.73. Multiply layers are not weightmaps (`multiply_<name>.png`) because engines
   normalise paint layers. The viewport's tiles replace the baked colour, so terrain.textures
   returns a `multiply` map (binding 16; tile sampler moved to 17) that tints them.
+- 2026-11-30 T7: `terrain.sample` (points in metres, viewport mapping: first/last samples on the
+  edges; bilinear; default every in-memory layer except `height`/`#lod`). Studio readout bottom
+  right (bottom left collided with the hints), one request in flight, not logged, not busy.

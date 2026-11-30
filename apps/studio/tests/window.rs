@@ -254,6 +254,43 @@ fn detail_tiles_blend_over_the_maps_by_their_weights() {
 }
 
 #[test]
+fn the_viewport_reads_out_what_lies_under_the_pointer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(engine(dir.path()));
+    settle(&mut h, |a| a.viewport.info().is_some());
+    // Over the terrain: where, height, slope (terrain.sample), not logged.
+    let c = h.state().viewport.rect().center();
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        h.hover_at(c);
+        h.step();
+        if h.state()
+            .hover_readout()
+            .is_some_and(|t| t.contains(" m E · "))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "no readout: {:?}",
+            h.state().hover_readout()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = h.state().hover_readout().unwrap().to_owned();
+    assert!(text.contains(" m N · ") && text.contains('°'), "{text}");
+    assert!(
+        !h.state()
+            .log_lines()
+            .any(|l| l.text.contains("terrain.sample"))
+    );
+    // Off the viewport: gone.
+    h.hover_at(eframe::egui::pos2(4.0, 4.0));
+    h.run_steps(2);
+    assert!(h.state().hover_readout().is_none());
+}
+
+#[test]
 fn number_fields_step_with_the_arrow_keys() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = window(engine(dir.path()));

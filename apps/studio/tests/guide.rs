@@ -1219,6 +1219,21 @@ fn guide_wet_ground() {
             Callout("Material 1 multiply", ""),
         ],
     );
+    // The pointer on the junction's bank: the readout (terrain.sample) bottom right.
+    let r = h.state().viewport.rect();
+    let at = r.min + eframe::egui::vec2(0.453 * r.width(), 0.517 * r.height());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !h.state().hover_readout().is_some_and(|t| t.contains("wet")) {
+        assert!(
+            std::time::Instant::now() < until,
+            "{:?}",
+            h.state().hover_readout()
+        );
+        h.hover_at(at);
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shot(&mut h, "desktop-hover-readout", &[]);
 }
 
 #[test]

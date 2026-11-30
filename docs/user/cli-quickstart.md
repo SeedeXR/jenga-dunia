@@ -273,6 +273,15 @@ $ jd op terrain.stats --project Rivers.jdproj --params '{"layer":"rivers"}'    #
 
 ![Wetness index with D8 routing: thin bright channel streaks](images/cli-wetness-d8.png) ![Wetness index with MFD routing: a diffuse moisture field](images/cli-wetness-mfd.png)
 
+**Spot checks.** `terrain.sample` says what lies under points on the ground — the height, the slope and every in-memory layer's value (or the `layers` you name), sampled bilinearly on the full-resolution fields with the viewport's mapping (the first and last samples on the world's edges); points are metres east and north, up to 4096 per call; a point within a metre of the world is clamped onto its edge, one further off is refused:
+
+```
+$ jd op terrain.sample --project Rivers.jdproj --params '{"points":[[640,1280]],"layers":["rivers","wetness"]}'
+# {"samples":[{"at":[640,1280],"height_m":…,"slope_deg":…,"layers":{"rivers":…,"wetness":…}}]}
+```
+
+Studio's viewport readout is this op under the pointer. Unit test: a sample on a grid point returns that cell's height and the central-difference slope, half a cell east returns the mean of the two cells, the slope on the world's edge is one-sided over the cell it spans, a point a hair past the rim is clamped onto it, and points off the world or over the limit are refused.
+
 ```
 $ jd op terrain.export_heightmap --project Rivers.jdproj --params '{"layer":"rivers","path":"rivers.png","format":"png16","range_m":[0,1]}'
 ```

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Samples",
+  "description": "`terrain.sample` result.",
+  "type": "object",
+  "properties": {
+    "samples": {
+      "description": "One per point, in order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Sample"
+      }
+    }
+  },
+  "required": [
+    "samples"
+  ],
+  "$defs": {
+    "Sample": {
+      "description": "What lies at one point.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "The point, metres east and north.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "height_m": {
+          "description": "Ground height (the `height` layer, bilinear), metres.",
+          "type": "number",
+          "format": "float"
+        },
+        "slope_deg": {
+          "description": "Steepness from the height's gradient, degrees.",
+          "type": "number",
+          "format": "float"
+        },
+        "layers": {
+          "description": "Each layer's value there (bilinear): a mask's 0..1 weight, a water depth in metres.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "float"
+          }
+        }
+      },
+      "required": [
+        "at",
+        "height_m",
+        "slope_deg",
+        "layers"
+      ]
+    }
+  }
+}

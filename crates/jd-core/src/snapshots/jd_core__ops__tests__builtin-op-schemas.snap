@@ -15249,6 +15249,107 @@ expression: list
     }
   },
   {
+    "id": "terrain.sample",
+    "description": "What lies under points on the ground — height, slope and every layer's value (masks, material weights, water depth) — for a viewport's hover readout or a script's spot checks; points are metres east and north, sampled bilinearly on the layers' full resolution as the viewport maps them",
+    "scope": "project-read",
+    "request_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "TerrainSample",
+      "description": "`terrain.sample` params: points on the ground.",
+      "type": "object",
+      "properties": {
+        "points": {
+          "description": "Points `[u, v]`: metres east of the west edge and north of the south edge (the\nviewport's pick), at most 4096.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "layers": {
+          "description": "The layers to read at each point; default every layer in memory (the last\nevaluation's: masks, water, material masks).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "points"
+      ]
+    },
+    "result_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Samples",
+      "description": "`terrain.sample` result.",
+      "type": "object",
+      "properties": {
+        "samples": {
+          "description": "One per point, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Sample"
+          }
+        }
+      },
+      "required": [
+        "samples"
+      ],
+      "$defs": {
+        "Sample": {
+          "description": "What lies at one point.",
+          "type": "object",
+          "properties": {
+            "at": {
+              "description": "The point, metres east and north.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "height_m": {
+              "description": "Ground height (the `height` layer, bilinear), metres.",
+              "type": "number",
+              "format": "float"
+            },
+            "slope_deg": {
+              "description": "Steepness from the height's gradient, degrees.",
+              "type": "number",
+              "format": "float"
+            },
+            "layers": {
+              "description": "Each layer's value there (bilinear): a mask's 0..1 weight, a water depth in metres.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "format": "float"
+              }
+            }
+          },
+          "required": [
+            "at",
+            "height_m",
+            "slope_deg",
+            "layers"
+          ]
+        }
+      }
+    }
+  },
+  {
     "id": "terrain.scatter",
     "description": "Scatter instance points over the world from a 0..1 density mask layer (stratified jittered grid, deterministic by seed): write CSV / JSON / GLB instances to `path`, or return the points when `path` is omitted",
     "scope": "export",

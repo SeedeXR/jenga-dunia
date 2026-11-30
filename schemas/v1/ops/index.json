@@ -330,6 +330,11 @@
     "scope": "export"
   },
   {
+    "id": "terrain.sample",
+    "description": "What lies under points on the ground — height, slope and every layer's value (masks, material weights, water depth) — for a viewport's hover readout or a script's spot checks; points are metres east and north, sampled bilinearly on the layers' full resolution as the viewport maps them",
+    "scope": "project-read"
+  },
+  {
     "id": "terrain.scatter",
     "description": "Scatter instance points over the world from a 0..1 density mask layer (stratified jittered grid, deterministic by seed): write CSV / JSON / GLB instances to `path`, or return the points when `path` is omitted",
     "scope": "export"

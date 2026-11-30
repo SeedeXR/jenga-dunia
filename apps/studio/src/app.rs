@@ -81,6 +81,8 @@ enum Tag {
     /// Studio's own `project.set_look`: logged, then the project re-read (no terrain changed;
     /// the desktop's `writeLook` only logs).
     Look,
+    /// `terrain.sample` under the pointer at this ground point: not logged, not busy.
+    Sample([f32; 2]),
 }
 
 type Step = Box<dyn FnOnce(&[Response]) -> Option<Request> + Send>;
@@ -123,6 +125,38 @@ enum Msg {
     Horizon(Result<jd_terrain::preview::Preview, String>),
     /// The physical-sky preview (`sky.preview`, decoded) for this sun.
     Sky(SunLook, Result<crate::viewport::Image, String>),
+}
+
+/// One `terrain.sample` as the readout reads: where (km east / north), height, slope, then the
+/// layers that are present there, largest first (masks as weights, water depths in metres).
+fn hover_text(s: &Value) -> String {
+    let f = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let mut out = format!(
+        "{:.0} m E · {:.0} m N · {:.1} m · {:.0}°",
+        f(&s["at"][0]),
+        f(&s["at"][1]),
+        f(&s["height_m"]),
+        f(&s["slope_deg"])
+    );
+    let mut layers: Vec<(&String, f64)> = s["layers"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| (k, f(v)))
+                .filter(|(_, v)| v.abs() >= 0.005)
+                .collect()
+        })
+        .unwrap_or_default();
+    layers.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+    for (name, v) in layers.into_iter().take(4) {
+        let water = name == "lakes" || name.contains("water") || name.contains("depth");
+        out += &if water {
+            format!(" · {name} {v:.1} m")
+        } else {
+            format!(" · {name} {v:.2}")
+        };
+    }
+    out
 }
 
 /// The look's sun as the sky preview needs it: azimuth, elevation, turbidity, clouds, fog.
@@ -270,6 +304,12 @@ pub struct StudioApp {
     reference: Option<Value>,
     layer_stats: Option<Value>,
     measure: Option<Value>,
+    /// The ground point under the pointer and what lies there (the viewport's readout).
+    hover: Option<([f32; 2], String)>,
+    /// When the running `terrain.sample` for the pointer started.
+    hover_pending: Option<Instant>,
+    /// The pointer was over the ground on the last frame.
+    hover_live: bool,
     /// The material stack (the look's `materials`, the desktop's `materials`): mask, albedo,
     /// emissive, roughness, optional detail tile — as JSON, the shape the engine reads.
     materials: Vec<Value>,
@@ -865,6 +905,9 @@ impl StudioApp {
             reference: None,
             layer_stats: None,
             measure: None,
+            hover: None,
+            hover_pending: None,
+            hover_live: false,
             cave_kind: 0,
             tunnel_pending: false,
             drawing: None,
@@ -933,6 +976,11 @@ impl StudioApp {
     /// Engine calls still running (buttons and refreshes).
     pub fn busy(&self) -> bool {
         self.busy > 0 || self.reads > 0 || self.refreshing
+    }
+
+    /// What the viewport says lies under the pointer, as drawn (tests).
+    pub fn hover_readout(&self) -> Option<&str> {
+        self.hover.as_ref().map(|(_, t)| t.as_str())
     }
 
     /// The header's viewport readout as it reads now.
@@ -1032,6 +1080,45 @@ impl StudioApp {
         }
     }
 
+    /// Ask the engine what lies under the pointer: one call at a time, when the ground point moved
+    /// (half a metre); nothing while a tool is armed or a button is down. Off the ground, no readout.
+    fn sample_hover(&mut self, ctx: &egui::Context) {
+        let at = ctx
+            .pointer_hover_pos()
+            .filter(|_| self.drawing.is_none() && !ctx.input(|i| i.pointer.any_down()))
+            .and_then(|p| self.viewport.pick(p));
+        self.hover_live = at.is_some();
+        let Some(uv) = at else {
+            self.hover = None;
+            return;
+        };
+        let moved = self
+            .hover
+            .as_ref()
+            .is_none_or(|(p, _)| (p[0] - uv[0]).hypot(p[1] - uv[1]) >= 0.5);
+        // A request whose worker died (no reply) stops blocking after 5 s.
+        let pending = self
+            .hover_pending
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5));
+        if pending || !moved {
+            return;
+        }
+        let request = Self::request("terrain.sample", json!({ "points": [uv] }));
+        let (server, tx, ctx) = (self.server.clone(), self.tx.clone(), ctx.clone());
+        self.hover_pending = std::thread::Builder::new()
+            .name("studio-hover".into())
+            .spawn(move || {
+                let response = Box::new(server.invoke(request));
+                let _ = tx.send(Msg::Reply {
+                    tag: Tag::Sample(uv),
+                    response,
+                });
+                ctx.request_repaint();
+            })
+            .ok()
+            .map(|_| Instant::now());
+    }
+
     /// Run `steps` on one worker, each seeing the previous responses; stops at the first error.
     fn chain(&mut self, steps: Vec<Step>) {
         let (server, tx, ctx) = (self.server.clone(), self.tx.clone(), self.ctx.clone());
@@ -1084,7 +1171,7 @@ impl StudioApp {
                 Msg::Reply { tag, response } => {
                     if matches!(tag, Tag::User | Tag::Export) {
                         self.busy = self.busy.saturating_sub(1);
-                    } else {
+                    } else if !matches!(tag, Tag::Sample(_)) {
                         self.reads = self.reads.saturating_sub(1);
                     }
                     self.on_reply(tag, *response);
@@ -1480,6 +1567,15 @@ impl StudioApp {
                 self.log_response(&r);
                 self.measure = r.result;
             }
+            Tag::Sample(at) => {
+                self.hover_pending = None;
+                // The pointer may have left the ground while it ran.
+                self.hover = r
+                    .result
+                    .as_ref()
+                    .filter(|_| self.hover_live)
+                    .map(|v| (at, hover_text(&v["samples"][0])));
+            }
             Tag::Scatter => {
                 self.log_response(&r);
                 if let Some(points) = r.result.as_ref().and_then(|v| v["points"].as_array()) {
@@ -1502,6 +1598,8 @@ impl StudioApp {
                 }
             }
             Tag::Preview(extent, lod, started) => {
+                // The ground changed under a still pointer: ask again.
+                self.hover = None;
                 match r.result.as_ref().map(decode_preview) {
                     Some(Ok((pv, bytes))) => {
                         self.viewport.set_terrain(&pv, extent);
@@ -6746,6 +6844,7 @@ impl eframe::App for StudioApp {
                     }
                 }
                 let cam = self.viewport.camera;
+                self.sample_hover(ui.ctx());
                 let st = crate::chrome::State {
                     // The desktop's heading: the camera sits at θ from south towards east.
                     heading: (360.0 - cam.theta.to_degrees()).rem_euclid(360.0),
@@ -6762,6 +6861,7 @@ impl eframe::App for StudioApp {
                     grid: self.grid.on,
                     cave: matches!(self.drawing, Some(Drawing::Cave(_))),
                     spring: matches!(self.drawing, Some(Drawing::Spring(_))),
+                    hover: self.hover.as_ref().map(|(_, t)| t.clone()),
                 };
                 if let Some(action) = crate::chrome::show(ui, self.viewport.rect(), &st)
                     .or_else(|| crate::chrome::key_action(ui.ctx(), &st))

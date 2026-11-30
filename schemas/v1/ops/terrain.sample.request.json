@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TerrainSample",
+  "description": "`terrain.sample` params: points on the ground.",
+  "type": "object",
+  "properties": {
+    "points": {
+      "description": "Points `[u, v]`: metres east of the west edge and north of the south edge (the\nviewport's pick), at most 4096.",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "format": "float"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "layers": {
+      "description": "The layers to read at each point; default every layer in memory (the last\nevaluation's: masks, water, material masks).",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "points"
+  ]
+}
