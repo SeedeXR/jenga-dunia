@@ -575,6 +575,7 @@ pub fn export_fbx_mesh(
     )?;
     Ok(MeshExportReport {
         lods: Vec::new(),
+        collision: None,
         path: path.to_path_buf(),
         format: "fbx".into(),
         vertices: (mesh.positions.len() / 3) as u32,
@@ -650,6 +651,7 @@ pub fn export_fbx_with_holes(
     )?;
     Ok(MeshExportReport {
         lods: Vec::new(),
+        collision: None,
         path: path.to_path_buf(),
         format: "fbx".into(),
         vertices: n_vertices,

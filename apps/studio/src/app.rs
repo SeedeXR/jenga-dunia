@@ -645,6 +645,8 @@ struct Brush {
     factor: f64,
     tilt_deg: f64,
     alpha: String,
+    /// Falloff curve (the stroke's `gamma`; 1 = the plain smoothstep).
+    gamma: f64,
 }
 
 impl Default for Brush {
@@ -660,6 +662,7 @@ impl Default for Brush {
             factor: 1.5,
             tilt_deg: 15.0,
             alpha: "plain".into(),
+            gamma: 1.0,
         }
     }
 }
@@ -3695,7 +3698,9 @@ impl StudioApp {
     /// point), a road (one drag, a spline node in front of the height output, then back to
     /// orbiting), a transform (rotate / scale / tilt / push / align into the transforms node), or
     /// a brush stroke into the strokes node — each followed by an evaluation.
-    fn on_stroke(&mut self, stroke: &[[f32; 2]]) {
+    /// A finished stroke of the armed tool; held keys change a sculpt stroke as Terrain3D's do —
+    /// Shift smooths whatever the mode, Ctrl (⌘ on macOS) inverts raise and lower.
+    fn on_stroke(&mut self, stroke: &[[f32; 2]], mods: egui::Modifiers) {
         let r1 = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
         let Some(drawing) = self.drawing.clone() else {
             return;
@@ -3765,15 +3770,33 @@ impl StudioApp {
                     let Some(id) = self.sculpt_node.clone() else {
                         return;
                     };
-                    let lower = b.mode == "lower";
+                    let mode = if mods.shift {
+                        "smooth"
+                    } else {
+                        b.mode.as_str()
+                    };
+                    let strength = if mode == "lower" {
+                        -b.strength_m.abs()
+                    } else {
+                        b.strength_m
+                    };
+                    // A ramp runs between two points: a click is not one.
+                    if mode == "ramp" && stroke.len() < 2 {
+                        return;
+                    }
+                    // Ctrl, or ⌘ on macOS (as the brush's ⌘ + wheel).
+                    let invert = (mods.ctrl || mods.command) && matches!(mode, "raise" | "lower");
                     let mut value = json!({
                         "points": stroke.iter().map(|p| [r1(p[0]), r1(p[1])]).collect::<Vec<_>>(),
                         "radius_m": b.radius_m,
-                        "strength_m": if lower { -b.strength_m.abs() } else { b.strength_m },
-                        "mode": if lower { "raise" } else { b.mode.as_str() },
+                        "strength_m": if invert { -strength } else { strength },
+                        "mode": if matches!(mode, "raise" | "lower") { "raise" } else { mode },
                         "amount": b.amount,
                         "hardness": b.hardness,
                     });
+                    if b.gamma > 0.0 && b.gamma != 1.0 {
+                        value["gamma"] = json!(b.gamma);
+                    }
                     if b.mode == "flatten"
                         && let Some(t) = b.target_m
                     {
@@ -3818,8 +3841,8 @@ impl StudioApp {
                 )
                 .show_ui(ui, |ui| {
                     for m in [
-                        "raise", "lower", "smooth", "flatten", "rotate", "scale", "tilt", "push",
-                        "align",
+                        "raise", "lower", "smooth", "flatten", "ramp", "rotate", "scale", "tilt",
+                        "push", "align",
                     ] {
                         ui.selectable_value(
                             &mut b.mode,
@@ -3961,10 +3984,18 @@ impl StudioApp {
             )
             .on_hover_text("0 = soft falloff over the whole radius, 1 = hard edge");
         });
+        let label = format!("Gamma {:.2}", b.gamma);
+        look::field(ui, &label, |ui| {
+            ui.add(Range::new(&mut b.gamma, 0.25..=4.0, &label).step(0.05).reset(1.0))
+                .on_hover_text("Falloff curve: 1 = smooth; above 1 the centre dominates and the edge thins, below 1 the footprint pushes evenly");
+        });
         let what = match b.mode.as_str() {
-            "raise" => "Drag on the terrain to raise it.",
-            "lower" => "Drag on the terrain to lower it.",
+            "raise" => "Drag on the terrain to raise it (Ctrl: lower; Shift: smooth).",
+            "lower" => "Drag on the terrain to lower it (Ctrl: raise; Shift: smooth).",
             "smooth" => "Drag to blend heights towards their local mean.",
+            "ramp" => {
+                "Drag from one height to another: the ground along the stroke becomes a slope between the heights under its ends."
+            }
             _ => "Drag to pull heights towards the target height.",
         };
         ui.add(
@@ -6869,7 +6900,8 @@ impl eframe::App for StudioApp {
                 self.viewport.show(ui, frame.wgpu_render_state());
                 self.record_frame(frame);
                 if let Some(stroke) = self.viewport.take_stroke() {
-                    self.on_stroke(&stroke);
+                    let mods = ui.input(|i| i.modifiers);
+                    self.on_stroke(&stroke, mods);
                 }
                 // The desktop's gridSelect: add, remove, or toggle the one clicked cell.
                 if let Some((cells, op)) = self.viewport.take_grid_select() {

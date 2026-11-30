@@ -14231,6 +14231,16 @@ expression: list
           "minimum": 0,
           "default": null
         },
+        "collision": {
+          "description": "Also write a collision / occluder mesh every this many samples beside the file\n(`<stem>_collision.<ext>`), its heights the lowest within that many samples, so it never\nrises above the visible surface (a character may sink a little, never float). ≥ 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        },
         "holes": {
           "description": "A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are\nleft out of the mesh — cave and tunnel mouths, building footprints.",
           "type": [
@@ -14659,6 +14669,17 @@ expression: list
           "items": {
             "$ref": "#"
           }
+        },
+        "collision": {
+          "description": "The conservative collision / occluder mesh written beside this file\n(`<stem>_collision.<ext>`), when asked for.",
+          "anyOf": [
+            {
+              "$ref": "#"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

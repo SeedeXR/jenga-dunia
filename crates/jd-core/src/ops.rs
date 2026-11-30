@@ -1049,7 +1049,20 @@ pub mod builtin {
                 }
                 // Informational: a corrupt TIFF still imports (the input node reports the error later).
                 let geo = jd_terrain::geotiff_tags(&dest).ok().flatten();
-                Ok((ImportedAsset { name, bytes, geo }, Vec::new()))
+                // A float heightmap (EXR, TIFF) read as it stands: heights within ±2 m are almost
+                // surely normalised, not metres. Models, textures and quantised maps are skipped.
+                let float_map = matches!(dest.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("exr" | "tif" | "tiff"));
+                let normalised = float_map
+                    .then(|| jd_terrain::read_foreign_with_tags(&dest, &jd_terrain::ForeignImport { north_up: true, ..Default::default() }).ok())
+                    .flatten()
+                    .and_then(|(data, ..)| jd_terrain::looks_normalised(&data));
+                let warnings = normalised
+                    .map(|[lo, hi]| {
+                        Warning::new("W_IMPORT_NORMALISED", format!("`{name}` holds heights of {lo:.3} … {hi:.3}: a normalised file, not metres — give its jd.input.heightmap@1 node a `scale` (the real relief in metres) and `offset_m` (the base height)"))
+                    })
+                    .into_iter()
+                    .collect();
+                Ok((ImportedAsset { name, bytes, geo }, warnings))
             },
         );
         r.register::<NoParams, Vec<crate::jobs::JobInfo>, _>(
@@ -5185,6 +5198,33 @@ pub mod graph {
                 !dir.path().join("t").exists(),
                 "refused before anything is written"
             );
+            // A normalised float heightmap is flagged on import.
+            let exr = dir.path().join("n.exr");
+            let mut n = jd_terrain::Heightfield::new(8, 8, 64, 0).expect("hf");
+            n.fill_with(|x, _| x as f32 / 7.0);
+            jd_terrain::export_heightmap(
+                &n,
+                &exr,
+                &jd_terrain::ExportOptions {
+                    format: jd_terrain::HeightmapFormat::Exr,
+                    flip_y: None,
+                    range_m: None,
+                    georeference: false,
+                },
+            )
+            .expect("exr");
+            let r = call(
+                &reg,
+                &ctx,
+                "project.import_asset",
+                serde_json::json!({ "path": exr }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            assert!(
+                r.warnings.iter().any(|w| w.code == "W_IMPORT_NORMALISED"),
+                "{:?}",
+                r.warnings
+            );
         }
 
         #[test]
@@ -6165,6 +6205,11 @@ pub mod terrain {
         /// a quarter of the previous level's triangles; the report lists them under `lods`. 1..=8, not for `.fbx`.
         #[serde(default)]
         pub lods: Option<u32>,
+        /// Also write a collision / occluder mesh every this many samples beside the file
+        /// (`<stem>_collision.<ext>`), its heights the lowest within that many samples, so it never
+        /// rises above the visible surface (a character may sink a little, never float). ≥ 1.
+        #[serde(default)]
+        pub collision: Option<u32>,
         /// A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
         /// left out of the mesh — cave and tunnel mouths, building footprints.
         #[serde(default)]
@@ -7547,6 +7592,9 @@ pub mod terrain {
                     let path = if p.path.is_absolute() { p.path.clone() } else { proj.root().join("exports").join(&p.path) };
                     Ok((path, proj.doc.world.extent_m))
                 })?;
+                if p.collision == Some(0) {
+                    return Err(JdError::invalid("collision", "the step must be ≥ 1"));
+                }
                 let mut warnings = Vec::new();
                 let materials = material_layers(ctx, &p.materials, &p.layer)?;
                 if !materials.is_empty() && !matches!(path.extension().and_then(|e| e.to_str()), None | Some("glb")) {
@@ -7561,10 +7609,18 @@ pub mod terrain {
                             format!("mesh sampled every {step} pixels to stay within {} vertices; pass `step: 1` for the full grid", p.max_vertices),
                         ));
                     }
-                    match p.lods {
+                    let mut report = match p.lods {
                         Some(n) if n > 0 => jd_terrain::export_mesh_lods_with_holes(hf, extent, &path, step, p.texture, p.target_triangles, n, &materials, holes.as_ref()),
                         _ => jd_terrain::export_mesh_with_holes(hf, extent, &path, step, p.texture, p.target_triangles, &materials, holes.as_ref()),
+                    }?;
+                    // Never finer than the main mesh: the vertex budget holds for it too.
+                    if let Some(c) = p.collision.map(|c| c.max(step)) {
+                        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("terrain");
+                        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("glb");
+                        let cpath = path.with_file_name(format!("{stem}_collision.{ext}"));
+                        report.collision = Some(Box::new(jd_terrain::export_collision(hf, extent, &cpath, c, holes.as_ref())?));
                     }
+                    Ok(report)
                 })?;
                 ctx.with_project(|proj| crate::geo::write_attribution_txt(proj, path.parent().unwrap_or(proj.root())).map(|_| ()))?;
                 Ok((report, warnings))

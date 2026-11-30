@@ -37,6 +37,25 @@ pub struct ForeignImport {
     /// georeferencing are always stretched.
     #[serde(default = "yes")]
     pub georeference: bool,
+    /// Multiply every height by this after reading (unset = 1): a float file normalised to 0..1
+    /// becomes its real relief, e.g. 850 for an 850 m range. Must be finite and non-zero.
+    #[serde(default)]
+    pub scale: Option<f32>,
+    /// Then add this, metres (unset = 0): lift the scaled range to its real base height.
+    #[serde(default)]
+    pub offset_m: Option<f32>,
+}
+
+/// Heights spanning no more than ±2 m look normalised (0..1 or -1..1) rather than metres — Terrain3D
+/// warns on the same test. Returns the range when they do.
+pub fn looks_normalised(data: &[f32]) -> Option<[f32; 2]> {
+    let (lo, hi) = data
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| {
+            (a.min(v), b.max(v))
+        });
+    (lo.is_finite() && lo >= -2.0 && hi <= 2.0).then_some([lo, hi])
 }
 
 /// Georeferencing read from a GeoTIFF (what the file says, no reprojection).
@@ -216,6 +235,18 @@ pub fn read_foreign_with_tags(
     let tags = geotiff_tags(path)?;
     let nodata = opts.nodata.or_else(|| tags.as_ref().and_then(|t| t.nodata));
     fill_nodata(&mut data, nodata)?;
+    let (scale, offset) = (opts.scale.unwrap_or(1.0), opts.offset_m.unwrap_or(0.0));
+    if !(scale.is_finite() && scale != 0.0 && offset.is_finite()) {
+        return Err(JdError::invalid(
+            "scale",
+            "scale must be finite and non-zero, offset_m finite",
+        ));
+    }
+    if (scale, offset) != (1.0, 0.0) {
+        for v in &mut data {
+            *v = *v * scale + offset;
+        }
+    }
     Ok((data, w, h, tags))
 }
 
@@ -643,6 +674,49 @@ mod tests {
         let text = std::fs::read_to_string(&side).expect("sidecar");
         std::fs::write(&side, text.replacen("32", "33", 1)).expect("write");
         assert!(read_foreign(&p, &ForeignImport::default()).is_err());
+    }
+
+    #[test]
+    fn a_normalised_float_file_is_spotted_and_scaled_to_metres() {
+        // A 0..1 EXR, as a DEM tool or an image editor might save it.
+        let dir = tempfile::tempdir().expect("tmp");
+        let p = dir.path().join("n.exr");
+        let mut hf = Heightfield::new(16, 8, 64, 0).expect("hf");
+        hf.fill_with(|x, _| x as f32 / 15.0);
+        let opts = crate::export::ExportOptions {
+            format: crate::export::HeightmapFormat::Exr,
+            flip_y: None,
+            range_m: None,
+            georeference: false,
+        };
+        crate::export::export_heightmap(&hf, &p, &opts).expect("exr");
+        let plain = ForeignImport {
+            north_up: true,
+            ..Default::default()
+        };
+        let (d, ..) = read_foreign_with_tags(&p, &plain).expect("read");
+        assert_eq!(looks_normalised(&d), Some([0.0, 1.0]));
+        let real = ForeignImport {
+            scale: Some(850.0),
+            offset_m: Some(100.0),
+            ..plain.clone()
+        };
+        let (d, ..) = read_foreign_with_tags(&p, &real).expect("scaled");
+        assert_eq!(looks_normalised(&d), None);
+        let (lo, hi) = d
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+        assert_eq!((lo, hi), (100.0, 950.0));
+        assert!(
+            read_foreign_with_tags(
+                &p,
+                &ForeignImport {
+                    scale: Some(0.0),
+                    ..plain
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -31,6 +31,10 @@ pub enum StrokeMode {
     Smooth,
     /// Blend towards the height under the first point by `amount`.
     Flatten,
+    /// Blend towards a slope running along the stroke, from the height under its first point (or
+    /// `target_m`) to the height under its last (or `end_m`), by `amount` — a road cut or a ramp
+    /// up to a ledge (Terrain3D's ramp tool). Needs two points or more.
+    Ramp,
 }
 
 /// The brush's footprint.
@@ -292,9 +296,19 @@ pub struct Stroke {
     /// Brush alpha: the pattern inside the footprint (default plain).
     #[serde(default)]
     pub alpha: BrushAlpha,
+    /// `ramp` only: the height at the last point, metres; unset = the height under it.
+    #[serde(default)]
+    pub end_m: Option<f32>,
+    /// Falloff curve: the weight is raised to this power (1 = the smoothstep; above 1 the edge
+    /// thins and the centre dominates, below 1 the whole footprint pushes more evenly).
+    #[serde(default = "one")]
+    pub gamma: f32,
 }
 fn half() -> f32 {
     0.5
+}
+fn one() -> f32 {
+    1.0
 }
 
 impl Default for Stroke {
@@ -309,6 +323,8 @@ impl Default for Stroke {
             shape: StrokeShape::Round,
             target_m: None,
             alpha: BrushAlpha::Plain,
+            end_m: None,
+            gamma: 1.0,
         }
     }
 }
@@ -343,6 +359,26 @@ pub(crate) fn box_mean(h: &Heightfield, rx: u32, ry: u32) -> Heightfield {
         (sum / ((x1 - x0) * (y1 - y0)) as f64) as f32
     });
     out
+}
+
+/// How far along the polyline (0 at the first point, 1 at the last) its nearest point to `p` lies.
+fn along(p: [f32; 2], pts: &[[f32; 2]]) -> f32 {
+    let (mut best, mut at, mut run) = (f32::MAX, 0.0, 0.0);
+    for w in pts.windows(2) {
+        let (abx, aby) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let len = abx.hypot(aby);
+        let t = if len > 0.0 {
+            (((p[0] - w[0][0]) * abx + (p[1] - w[0][1]) * aby) / (len * len)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let d = (p[0] - w[0][0] - t * abx).hypot(p[1] - w[0][1] - t * aby);
+        if d < best {
+            (best, at) = (d, run + t * len);
+        }
+        run += len;
+    }
+    if run > 0.0 { at / run } else { 0.0 }
 }
 
 fn dist_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -385,10 +421,20 @@ pub fn apply_strokes(
                 format!("stroke {i}: non-finite point"),
             ));
         }
-        if !(0.0..=1.0).contains(&s.hardness) || s.target_m.is_some_and(|t| !t.is_finite()) {
+        if !(0.0..=1.0).contains(&s.hardness)
+            || s.target_m.is_some_and(|t| !t.is_finite())
+            || s.end_m.is_some_and(|t| !t.is_finite())
+            || !(s.gamma > 0.0 && s.gamma.is_finite())
+        {
             return Err(JdError::invalid(
                 "strokes",
-                format!("stroke {i}: hardness must be within 0..=1 and target_m finite"),
+                format!("stroke {i}: hardness within 0..=1, target_m and end_m finite, gamma > 0"),
+            ));
+        }
+        if s.mode == StrokeMode::Ramp && s.points.len() < 2 {
+            return Err(JdError::invalid(
+                "strokes",
+                format!("stroke {i}: a ramp runs between two points or more"),
             ));
         }
     }
@@ -420,14 +466,17 @@ pub fn apply_strokes(
         let y = ((p[1] / spacing_m[1]) as i64).clamp(0, h.height() as i64 - 1) as u32;
         h.get(x, y)
     };
-    let targets: Vec<f32> = strokes
+    // Flatten: (target, target); ramp: (start, end); others unused.
+    let targets: Vec<[f32; 2]> = strokes
         .iter()
-        .map(|s| {
-            if s.mode == StrokeMode::Flatten {
-                s.target_m.unwrap_or_else(|| sample(s.points[0]))
-            } else {
-                0.0
-            }
+        .map(|s| match s.mode {
+            StrokeMode::Flatten => [s.target_m.unwrap_or_else(|| sample(s.points[0])); 2],
+            StrokeMode::Ramp => [
+                s.target_m.unwrap_or_else(|| sample(s.points[0])),
+                s.end_m
+                    .unwrap_or_else(|| sample(s.points[s.points.len() - 1])),
+            ],
+            _ => [0.0; 2],
         })
         .collect();
     // Outside polyline ± radius the falloff is exactly 0, so those pixels can skip the stroke.
@@ -481,7 +530,7 @@ pub fn apply_strokes(
             } else {
                 ((t - s.hardness) / (1.0 - s.hardness)).clamp(0.0, 1.0)
             };
-            let w = 1.0 - t * t * (3.0 - 2.0 * t);
+            let w = (1.0 - t * t * (3.0 - 2.0 * t)).powf(s.gamma);
             let w = if s.alpha == BrushAlpha::Plain {
                 w
             } else {
@@ -494,7 +543,11 @@ pub fn apply_strokes(
                         v += (sm.get(x, y) - v) * s.amount * w;
                     }
                 }
-                StrokeMode::Flatten => v += (target - v) * s.amount * w,
+                StrokeMode::Flatten => v += (target[0] - v) * s.amount * w,
+                StrokeMode::Ramp => {
+                    let goal = target[0] + (target[1] - target[0]) * along(p, &s.points);
+                    v += (goal - v) * s.amount * w;
+                }
             }
         }
         v
@@ -505,6 +558,61 @@ pub fn apply_strokes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ramp_climbs_along_the_stroke_and_gamma_shapes_the_falloff() {
+        // Flat ground at 0, 1 m cells; a ramp from 0 m at x = 10 to 20 m at x = 50 along y = 30.
+        let mut h = Heightfield::new(64, 64, 64, 0).expect("hf");
+        h.fill_with(|_, _| 0.0);
+        let ramp = Stroke {
+            points: vec![[10.0, 30.0], [50.0, 30.0]],
+            radius_m: 6.0,
+            mode: StrokeMode::Ramp,
+            amount: 1.0,
+            hardness: 1.0,
+            end_m: Some(20.0),
+            ..Default::default()
+        };
+        let r = apply_strokes(&h, [1.0, 1.0], std::slice::from_ref(&ramp)).expect("ramp");
+        // Cell (29, 30) has its centre at 29.5 m: 19.5 / 40 of the way, 9.75 m.
+        assert!((r.get(29, 30) - 9.75).abs() < 1e-3, "{}", r.get(29, 30));
+        assert!(
+            r.get(49, 30) > r.get(29, 30) && r.get(29, 30) > r.get(11, 30),
+            "it climbs"
+        );
+        assert_eq!(r.get(29, 45), 0.0, "only along the stroke");
+        assert!(
+            apply_strokes(
+                &h,
+                [1.0, 1.0],
+                &[Stroke {
+                    points: vec![[1.0, 1.0]],
+                    ..ramp.clone()
+                }]
+            )
+            .is_err()
+        );
+        // Gamma: a raise with gamma 2 lifts the falloff ring less than with gamma 1, the centre alike.
+        let raise = |gamma| Stroke {
+            points: vec![[32.0, 32.0]],
+            radius_m: 10.0,
+            strength_m: 1.0,
+            gamma,
+            ..Default::default()
+        };
+        let (g1, g2) = (
+            apply_strokes(&h, [1.0, 1.0], &[raise(1.0)]).expect("g1"),
+            apply_strokes(&h, [1.0, 1.0], &[raise(2.0)]).expect("g2"),
+        );
+        assert!((g1.get(32, 32) - g2.get(32, 32)).abs() < 0.02);
+        assert!(
+            g2.get(37, 32) < g1.get(37, 32) * 0.9,
+            "{} vs {}",
+            g2.get(37, 32),
+            g1.get(37, 32)
+        );
+        assert!(apply_strokes(&h, [1.0, 1.0], &[raise(0.0)]).is_err());
+    }
 
     #[test]
     fn layer_settings_scale_offset_step_and_confine_the_strokes() {

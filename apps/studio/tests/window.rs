@@ -2492,6 +2492,33 @@ fn sculpt_paints_strokes_and_transforms_and_the_road_lays_a_spline() {
         "{stroke}"
     );
     assert!(stroke["points"].as_array().unwrap().len() >= 2, "{stroke}");
+    // Held keys while drawing: Shift smooths, Ctrl / ⌘ inverts the raise.
+    for (mods, n) in [
+        (eframe::egui::Modifiers::SHIFT, 2),
+        (eframe::egui::Modifiers::COMMAND, 3),
+    ] {
+        h.event(eframe::egui::Event::ModifiersChanged(mods));
+        drag_on(&mut h, a, b);
+        h.event(eframe::egui::Event::ModifiersChanged(Default::default()));
+        h.run_steps(1);
+        settle(&mut h, |_| {
+            node("jd.sculpt.strokes@1").is_some_and(|nd| {
+                nd["params"]["strokes"]
+                    .as_array()
+                    .is_some_and(|s| s.len() == n)
+            })
+        });
+    }
+    let strokes = node("jd.sculpt.strokes@1").unwrap()["params"]["strokes"].clone();
+    assert_eq!(strokes[1]["mode"], "smooth", "{strokes}");
+    assert_eq!(
+        (
+            strokes[2]["mode"].as_str(),
+            strokes[2]["strength_m"].as_f64().map(|v| v < 0.0)
+        ),
+        (Some("raise"), Some(true)),
+        "{strokes}"
+    );
     // Ctrl / ⌘ + wheel over the brush sizes it (×1.1).
     h.hover_at(r.center());
     h.event(eframe::egui::Event::Zoom(1.2));

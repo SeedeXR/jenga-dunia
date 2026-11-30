@@ -84,8 +84,8 @@ pub use flow::{
 };
 pub use heightfield::{Heightfield, HeightfieldStats, Tile, TileCoord};
 pub use import::{
-    ForeignImport, GeoTags, geotiff_tags, read_foreign, read_foreign_with_tags, resample_to_world,
-    resample_to_world_geo,
+    ForeignImport, GeoTags, geotiff_tags, looks_normalised, read_foreign, read_foreign_with_tags,
+    resample_to_world, resample_to_world_geo,
 };
 pub use karst::{KarstParams, Sinkhole, SinkholeProfile, karst_sinkholes};
 pub use landform::{Fingerprint, GEOMORPHON_NAMES, SlopeStats, fingerprint, geomorphons};
@@ -96,9 +96,10 @@ pub use masks::{
 };
 pub use mesh::{
     BakedMaps, Blend, GridMesh, MaterialLayer, MeshExportReport, MeshTopology, auto_step,
-    bake_maps, bake_maps_with, export_glb, export_mesh, export_mesh_lods, export_mesh_lods_with,
-    export_mesh_lods_with_holes, export_mesh_with, export_mesh_with_holes, export_obj, export_ply,
-    export_stl, export_usda, export_usdc, export_usdz, mesh_topology, write_usdc,
+    bake_maps, bake_maps_with, export_collision, export_glb, export_mesh, export_mesh_lods,
+    export_mesh_lods_with, export_mesh_lods_with_holes, export_mesh_with, export_mesh_with_holes,
+    export_obj, export_ply, export_stl, export_usda, export_usdc, export_usdz, mesh_topology,
+    min_filter, write_usdc,
 };
 pub use network::{Mouths, NetworkParams, hydrology_first};
 pub use noise::{FractalKind, NoiseKind, NoiseParams, generate_noise};

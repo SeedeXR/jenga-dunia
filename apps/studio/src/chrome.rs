@@ -604,6 +604,8 @@ fn hint_rows(st: &State) -> &'static [(&'static str, &'static str)] {
     } else if st.sculpting {
         &[
             ("Left drag", "stroke"),
+            ("Shift + drag", "smooth"),
+            ("Ctrl + drag", "invert"),
             ("Right drag", "orbit"),
             ("Ctrl + wheel", "radius"),
             ("Shift + wheel", "strength"),

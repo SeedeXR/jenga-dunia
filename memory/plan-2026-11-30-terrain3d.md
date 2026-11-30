@@ -25,10 +25,10 @@ Owner, 2026-11-30: "do all 8" (after the Terrain3D comparison: TokisanGames/Terr
 | T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | done (2c323b1): `rule` on rows; the brush slope filter is mask × rule (no separate brush param) |
 | T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | done (ba3d4ec): `*_LOD<n>` FBX → Unity LODGroup prototype + treeDistance; Unreal jd_scatter.py HISM with assembled LODs + cull; scatter `slope_deg` |
 | T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | done (5a307c0) |
-| T8 | 8 | walkable mask: `jd.mask.walkable@1` (slope, water, holes, paint) → Unity NavMeshModifierVolume / Unreal NavModifierVolume; headless checks | done (uncommitted): nav.json boxes; Unity navmesh blocking proven (8/8 open → 0); Unreal placement read back |
-| T9 | addendum | sculpt feel (from the release's editor scripts): two-point ramp (drawable, ramps only along the stroke), Shift = smooth / Ctrl = invert while sculpting, brush falloff gamma | todo |
-| T10 | addendum | import sanity: warn when a heightmap's max is ≤ 2 m (0–1 normalised; scale it), height scale/offset on import | todo |
-| T11 | addendum | conservative collision/occluder mesh LODs: min-filtered heights (never above the visible surface) for engines | todo |
+| T8 | 8 | walkable mask: `jd.mask.walkable@1` (slope, water, holes, paint) → Unity NavMeshModifierVolume / Unreal NavModifierVolume; headless checks | done (593a738): nav.json boxes; Unity navmesh blocking proven (8/8 open → 0); Unreal placement read back |
+| T9 | addendum | sculpt feel (from the release's editor scripts): two-point ramp (drawable, ramps only along the stroke), Shift = smooth / Ctrl = invert while sculpting, brush falloff gamma | done: ramp mode, gamma, Shift smooth / Ctrl invert |
+| T10 | addendum | import sanity: warn when a heightmap's max is ≤ 2 m (0–1 normalised; scale it), height scale/offset on import | done: scale/offset_m, W_IMPORT_NORMALISED on import_asset |
+| T11 | addendum | conservative collision/occluder mesh LODs: min-filtered heights (never above the visible surface) for engines | done: export_mesh collision: N (min-filtered ±N) |
 
 Folded into the stages (from the Ghidra/scripts review of Terrain3D v1.1.0): T1 packer extras —
 height from the albedo's luminance (stretched 0..1), smoothness input inverted to roughness; T5 —
@@ -92,3 +92,7 @@ engine, docs, figures viewed, /code-review + /ponytail-review, gates, push after
   scene gives 8/8 → 0/8. Unreal navmesh doesn't build in one-shot -ExecutePythonScript (async
   over ticks): check reads volumes back instead. A spawned NavModifierVolume has a 200 cm
   CubeBuilder brush and NavArea_Null by default.
+- 2026-11-30 T9–T11: ramp blends towards start + (end − start) × arc-length fraction of the nearest
+  polyline point; gamma = w^gamma. Ctrl uses egui `command` (⌘ on macOS, as the brush's ⌘+wheel).
+  T10 warning only for float files (quantised ones need range_m anyway). T11: coarse vertex =
+  min over ±step window ⇒ convex blends stay below the fine surface (proved in the unit test).

@@ -1833,6 +1833,10 @@ flat ground collapses, ridges keep their detail. Not for `.fbx`. */
   /** Also write this many coarser levels beside the file (`<stem>_lod1.<ext>`, …), each with
 a quarter of the previous level's triangles; the report lists them under `lods`. 1..=8, not for `.fbx`. */
   "lods"?: number | null;
+  /** Also write a collision / occluder mesh every this many samples beside the file
+(`<stem>_collision.<ext>`), its heights the lowest within that many samples, so it never
+rises above the visible surface (a character may sink a little, never float). ≥ 1. */
+  "collision"?: number | null;
   /** A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
 left out of the mesh — cave and tunnel mouths, building footprints. */
   "holes"?: string | null;
@@ -1875,6 +1879,9 @@ export type TerrainExportMeshResult = {
   /** Coarser levels written beside this file (`<stem>_lod1.<ext>`, …), each with about a
 quarter of the previous level's triangles. */
   "lods"?: unknown[];
+  /** The conservative collision / occluder mesh written beside this file
+(`<stem>_collision.<ext>`), when asked for. */
+  "collision"?: unknown | null;
 };
 
 export type EngineProfile = "unity" | "unreal";
@@ -3086,6 +3093,11 @@ export type NodeParams_jd_input_heightmap_1 = {
 from the world's CRS) instead of stretching it over the world; files without
 georeferencing are always stretched. */
   "georeference"?: boolean;
+  /** Multiply every height by this after reading (unset = 1): a float file normalised to 0..1
+becomes its real relief, e.g. 850 for an 850 m range. Must be finite and non-zero. */
+  "scale"?: number | null;
+  /** Then add this, metres (unset = 0): lift the scaled range to its real base height. */
+  "offset_m"?: number | null;
 };
 
 export type NodeParams_jd_input_layer_1 = {
@@ -3222,7 +3234,7 @@ export type NodeParams_jd_pattern_1 = {
   "softness"?: number;
 };
 
-export type StrokeMode = "raise" | "smooth" | "flatten";
+export type StrokeMode = "raise" | "smooth" | "flatten" | "ramp";
 
 export type StrokeShape = "round" | "square";
 
@@ -3248,6 +3260,11 @@ starts (0 = the falloff spans the whole radius, 1 = a hard edge). */
   "target_m"?: number | null;
   /** Brush alpha: the pattern inside the footprint (default plain). */
   "alpha"?: BrushAlpha;
+  /** `ramp` only: the height at the last point, metres; unset = the height under it. */
+  "end_m"?: number | null;
+  /** Falloff curve: the weight is raised to this power (1 = the smoothstep; above 1 the edge
+thins and the centre dominates, below 1 the whole footprint pushes more evenly). */
+  "gamma"?: number;
 };
 
 export type LayerArea = {

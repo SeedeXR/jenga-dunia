@@ -2774,6 +2774,24 @@
           "description": "Place a GeoTIFF by its tie point and pixel scale (reprojected when its EPSG code differs\nfrom the world's CRS) instead of stretching it over the world; files without\ngeoreferencing are always stretched.",
           "type": "boolean",
           "default": true
+        },
+        "scale": {
+          "description": "Multiply every height by this after reading (unset = 1): a float file normalised to 0..1\nbecomes its real relief, e.g. 850 for an 850 m range. Must be finite and non-zero.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "default": null
+        },
+        "offset_m": {
+          "description": "Then add this, metres (unset = 0): lift the scaled range to its real base height.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -3790,6 +3808,21 @@
               "description": "Brush alpha: the pattern inside the footprint (default plain).",
               "$ref": "#/$defs/BrushAlpha",
               "default": "plain"
+            },
+            "end_m": {
+              "description": "`ramp` only: the height at the last point, metres; unset = the height under it.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "float",
+              "default": null
+            },
+            "gamma": {
+              "description": "Falloff curve: the weight is raised to this power (1 = the smoothstep; above 1 the edge\nthins and the centre dominates, below 1 the whole footprint pushes more evenly).",
+              "type": "number",
+              "format": "float",
+              "default": 1.0
             }
           },
           "additionalProperties": false,
@@ -3815,6 +3848,11 @@
               "description": "Blend towards the height under the first point by `amount`.",
               "type": "string",
               "const": "flatten"
+            },
+            {
+              "description": "Blend towards a slope running along the stroke, from the height under its first point (or\n`target_m`) to the height under its last (or `end_m`), by `amount` — a road cut or a ramp\nup to a ledge (Terrain3D's ramp tool). Needs two points or more.",
+              "type": "string",
+              "const": "ramp"
             }
           ]
         },

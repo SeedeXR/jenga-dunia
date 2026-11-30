@@ -91,6 +91,17 @@
       "items": {
         "$ref": "#"
       }
+    },
+    "collision": {
+      "description": "The conservative collision / occluder mesh written beside this file\n(`<stem>_collision.<ext>`), when asked for.",
+      "anyOf": [
+        {
+          "$ref": "#"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

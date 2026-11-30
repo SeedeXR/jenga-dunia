@@ -54,6 +54,82 @@ pub struct MeshExportReport {
     /// quarter of the previous level's triangles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lods: Vec<MeshExportReport>,
+    /// The conservative collision / occluder mesh written beside this file
+    /// (`<stem>_collision.<ext>`), when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision: Option<Box<MeshExportReport>>,
+}
+
+/// Every cell's lowest height within `r` cells in x and y (a square window, clamped at the edges).
+pub fn min_filter(h: &Heightfield, r: u32) -> JdResult<Heightfield> {
+    let (w, ht) = (h.width() as usize, h.height() as usize);
+    // Separable (rows, then columns), each line by van Herk / Gil-Werman: three passes whatever r.
+    let mut rows = vec![0.0f32; w * ht];
+    for y in 0..ht {
+        let line: Vec<f32> = (0..w).map(|x| h.get(x as u32, y as u32)).collect();
+        rows[y * w..(y + 1) * w].copy_from_slice(&min_window(&line, r as usize));
+    }
+    let mut out = vec![0.0f32; w * ht];
+    for x in 0..w {
+        let line: Vec<f32> = (0..ht).map(|y| rows[y * w + x]).collect();
+        for (y, v) in min_window(&line, r as usize).into_iter().enumerate() {
+            out[y * w + x] = v;
+        }
+    }
+    let mut f = Heightfield::new(w as u32, ht as u32, h.tile_size(), h.halo())?;
+    f.fill_with(|x, y| out[y as usize * w + x as usize]);
+    Ok(f)
+}
+
+/// Each value's minimum over `[i − r, i + r]` (clamped to the line) in O(n): the line padded with
+/// +∞, cut into blocks of 2r + 1, prefix minima forward and suffix minima backward in each block;
+/// any window spans one block boundary, so its minimum is one suffix and one prefix.
+fn min_window(a: &[f32], r: usize) -> Vec<f32> {
+    let k = 2 * r + 1;
+    let m = a.len() + 2 * r;
+    let at = |i: usize| {
+        if i < r || i >= r + a.len() {
+            f32::INFINITY
+        } else {
+            a[i - r]
+        }
+    };
+    let (mut g, mut s) = (vec![0.0f32; m], vec![0.0f32; m]);
+    for i in 0..m {
+        g[i] = if i % k == 0 {
+            at(i)
+        } else {
+            g[i - 1].min(at(i))
+        };
+    }
+    for i in (0..m).rev() {
+        s[i] = if i % k == k - 1 || i == m - 1 {
+            at(i)
+        } else {
+            s[i + 1].min(at(i))
+        };
+    }
+    (0..a.len()).map(|i| s[i].min(g[i + 2 * r])).collect()
+}
+
+/// A collision / occluder mesh every `step` samples that never rises above the visible surface:
+/// each coarse vertex takes the lowest height within `step` samples (the cells its triangles
+/// span), so every coarse triangle — a blend of its corners — lies at or below the fine surface
+/// there (Terrain3D's conservative occluder; a character may sink a little, never float).
+pub fn export_collision(
+    hf: &Heightfield,
+    extent_m: [f64; 2],
+    path: &Path,
+    step: u32,
+    holes: Option<&Heightfield>,
+) -> JdResult<MeshExportReport> {
+    if step == 0 {
+        return Err(JdError::invalid("collision", "the step must be ≥ 1"));
+    }
+    let low = min_filter(hf, step)?;
+    // A coarse quad goes only where everything around it is a hole: visible ground keeps its floor.
+    let holes = holes.map(|m| min_filter(m, step)).transpose()?;
+    export_mesh_with_holes(&low, extent_m, path, step, false, None, &[], holes.as_ref())
 }
 
 /// Topology summary of an indexed triangle list — the checks a mesh importer trips over.
@@ -1105,6 +1181,7 @@ pub fn export_glb_with_holes(
     let bytes = write_glb(path, &json, &bin)?;
     Ok(MeshExportReport {
         lods: Vec::new(),
+        collision: None,
         path: path.to_path_buf(),
         format: "glb".into(),
         vertices: n_vertices as u32,
@@ -1303,6 +1380,7 @@ fn report(
 ) -> JdResult<MeshExportReport> {
     Ok(MeshExportReport {
         lods: Vec::new(),
+        collision: None,
         path: path.to_path_buf(),
         format: format.into(),
         vertices: mesh.vertices(),
@@ -1817,6 +1895,7 @@ pub fn write_glb_mesh_named(
     let bytes = write_glb(path, &json, &bin)?;
     Ok(MeshExportReport {
         lods: Vec::new(),
+        collision: None,
         path: path.to_path_buf(),
         format: "glb".into(),
         vertices: mesh.vertices(),
@@ -2163,6 +2242,61 @@ pub fn export_mesh_lods_with_holes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_collision_mesh_never_rises_above_the_visible_surface() {
+        // Rough ground: every coarse vertex (each 4th sample) must lie at or below every fine
+        // sample of the cells it touches, so the coarse triangles stay under the fine ones.
+        let mut h = Heightfield::new(33, 33, 64, 0).expect("hf");
+        h.fill_with(|x, y| (x as f32 * 0.9).sin() * 5.0 + (y as f32 * 1.7).cos() * 3.0);
+        let step = 4;
+        let low = min_filter(&h, step).expect("min");
+        for cy in (0..33).step_by(step as usize) {
+            for cx in (0..33).step_by(step as usize) {
+                let v = low.get(cx, cy);
+                for y in cy.saturating_sub(step)..=(cy + step).min(32) {
+                    for x in cx.saturating_sub(step)..=(cx + step).min(32) {
+                        assert!(
+                            v <= h.get(x, y),
+                            "({cx},{cy}) {v} > ({x},{y}) {}",
+                            h.get(x, y)
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            low.get(16, 16) < h.get(16, 16),
+            "lowered where the ground is rough"
+        );
+        let dir = tempfile::tempdir().expect("tmp");
+        let fine = export_mesh(
+            &h,
+            [320.0, 320.0],
+            &dir.path().join("t.glb"),
+            1,
+            false,
+            None,
+        )
+        .expect("fine");
+        let coarse = export_collision(&h, [320.0, 320.0], &dir.path().join("c.glb"), step, None)
+            .expect("collision");
+        assert_eq!((fine.triangles, coarse.triangles), (32 * 32 * 2, 8 * 8 * 2));
+        assert!(export_collision(&h, [320.0, 320.0], &dir.path().join("z.glb"), 0, None).is_err());
+        // The linear-time window agrees with the plain one, edges included.
+        let line = [5.0, 3.0, 8.0, 1.0, 9.0, 4.0, 7.0];
+        for r in 0..5 {
+            let want: Vec<f32> = (0..7usize)
+                .map(|i| {
+                    line[i.saturating_sub(r)..=(i + r).min(6)]
+                        .iter()
+                        .copied()
+                        .fold(f32::INFINITY, f32::min)
+                })
+                .collect();
+            assert_eq!(min_window(&line, r), want, "r = {r}");
+        }
+    }
 
     #[test]
     fn usdz_holds_the_layer_under_a_bare_name_and_leaves_no_intermediate() {
