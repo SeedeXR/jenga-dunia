@@ -1405,9 +1405,13 @@
       "type": "object",
       "properties": {
         "ela_m": {
-          "description": "Equilibrium-line altitude, metres: snow outlasts the summer above it, ice melts below.",
-          "type": "number",
-          "format": "float"
+          "description": "Equilibrium-line altitude, metres: snow outlasts the summer above it, ice melts below.\nUnset: the 70th percentile of the terrain's heights, so the top 30 % gathers ice (a\nstarting point that fits any world's scale, INFERRED; set it for a real climate).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "default": null
         },
         "gradient": {
           "description": "Mass-balance gradient, metres of ice a year per metre above the ELA (≈ 0.007, INFERRED:\nmid-latitude valley glaciers run 0.005–0.01).",
@@ -1440,10 +1444,7 @@
           "default": 0.00009999999747378752
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "ela_m"
-      ]
+      "additionalProperties": false
     }
   },
   {
@@ -4422,7 +4423,8 @@
           "description": "How many to place (1..=5000); fewer land where a density mask is low.",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "default": 12
         },
         "size_m": {
           "description": "Footprint diameter range, metres `[min, max]`.",
@@ -4432,7 +4434,11 @@
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": [
+            80.0,
+            240.0
+          ]
         },
         "height_m": {
           "description": "Height range, metres `[min, max]` (negative digs).",
@@ -4442,7 +4448,11 @@
             "format": "float"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": [
+            10.0,
+            40.0
+          ]
         },
         "rotate": {
           "description": "Random rotation of each copy (else all face north).",
@@ -4474,11 +4484,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "count",
-        "size_m",
-        "height_m"
-      ],
       "$defs": {
         "Primitive": {
           "description": "The primitive shapes.",

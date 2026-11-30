@@ -2898,8 +2898,10 @@ diffuse, unstructured lowering, more deepens the same gullies. */
 };
 
 export type NodeParams_jd_erosion_glacier_1 = {
-  /** Equilibrium-line altitude, metres: snow outlasts the summer above it, ice melts below. */
-  "ela_m": number;
+  /** Equilibrium-line altitude, metres: snow outlasts the summer above it, ice melts below.
+Unset: the 70th percentile of the terrain's heights, so the top 30 % gathers ice (a
+starting point that fits any world's scale, INFERRED; set it for a real climate). */
+  "ela_m"?: number | null;
   /** Mass-balance gradient, metres of ice a year per metre above the ELA (≈ 0.007, INFERRED:
 mid-latitude valley glaciers run 0.005–0.01). */
   "gradient"?: number;
@@ -3456,11 +3458,11 @@ export type NodeParams_jd_shape_bomber_1 = {
   /** The shape when no stamp field is given. */
   "shape"?: Primitive;
   /** How many to place (1..=5000); fewer land where a density mask is low. */
-  "count": number;
+  "count"?: number;
   /** Footprint diameter range, metres `[min, max]`. */
-  "size_m": [number, number];
+  "size_m"?: [number, number];
   /** Height range, metres `[min, max]` (negative digs). */
-  "height_m": [number, number];
+  "height_m"?: [number, number];
   /** Random rotation of each copy (else all face north). */
   "rotate"?: boolean;
   /** A jittered grid instead of independent random spots (even coverage). */

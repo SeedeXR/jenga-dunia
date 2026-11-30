@@ -116,7 +116,7 @@ pub use ocean::{
 };
 pub use profiles::{
     EngineProfile, ProfileMaterial, ProfileReport, ProfileSettings, export_profile,
-    export_profile_tiled, export_profile_with, export_profile_with_holes, tile_of,
+    export_profile_tiled, export_profile_with, export_profile_with_holes, tile_of, tile_span,
 };
 pub use rain::{RainParams, orographic_rain};
 pub use roads::road_ribbon;

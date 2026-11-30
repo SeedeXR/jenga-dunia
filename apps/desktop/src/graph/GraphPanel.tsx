@@ -84,7 +84,7 @@ type ItemProp = { kind: "string" | "number" | "boolean" | "range2"; nullable: bo
 type Prop = { type?: string; enum?: string[]; description?: string; default?: unknown; structured?: boolean; nested?: boolean; items?: Record<string, ItemProp> };
 type RawProp = { type?: string | string[]; description?: string; items?: { type?: string }; minItems?: number; maxItems?: number };
 type Schema = {
-  properties?: Record<string, Prop & { $ref?: string; items?: { type?: string; $ref?: string } }>;
+  properties?: Record<string, Omit<Prop, "type"> & { type?: string | string[]; $ref?: string; items?: { type?: string; $ref?: string } }>;
   $defs?: Record<string, { enum?: string[]; oneOf?: { const?: unknown }[]; properties?: Record<string, RawProp> }>;
 };
 
@@ -113,13 +113,16 @@ function resolveProps(schema: unknown): Record<string, Prop> {
   for (const [key, prop] of Object.entries(sc.properties ?? {})) {
     const def = prop.$ref ? sc.$defs?.[prop.$ref.split("/").pop() ?? ""] : undefined;
     const en = prop.enum ?? def?.enum ?? def?.oneOf?.map((o) => String(o.const));
+    // An optional field (`Option<f32>`) is typed ["number", "null"]: it edits as its non-null type
+    // (before, a typed "40" went to the core as a string and was refused).
+    const type = Array.isArray(prop.type) ? prop.type.find((t) => t !== "null") : prop.type;
     // Arrays of objects: editable as a table when the item is flat (biome rules); otherwise shown
     // as a count (recorded strokes are data, not something to type into a field).
-    const structured = prop.type === "array" && (prop.items?.$ref !== undefined || prop.items?.type === "object");
+    const structured = type === "array" && (prop.items?.$ref !== undefined || prop.items?.type === "object");
     const items = structured && prop.items?.$ref ? itemColumns(sc.$defs?.[prop.items.$ref.split("/").pop() ?? ""]) : undefined;
     // Arrays of arrays (a spline's points) are geometry, drawn with their own tools: shown, not typed.
-    const nested = prop.type === "array" && prop.items?.type === "array";
-    out[key] = { type: prop.type, description: prop.description, default: prop.default, structured, nested, ...(items ? { items } : {}), ...(en ? { enum: en } : {}) };
+    const nested = type === "array" && prop.items?.type === "array";
+    out[key] = { type, description: prop.description, default: prop.default, structured, nested, ...(items ? { items } : {}), ...(en ? { enum: en } : {}) };
   }
   return out;
 }
@@ -502,8 +505,9 @@ function Inner({ inspector }: { inspector: boolean }) {
                   ) : (
                     <input
                       className={`w-28 jd-field text-right ${keysOf(current) ? "text-jd-accent" : ""}`}
-                      defaultValue={current === undefined ? "" : keysOf(current) ? keysText(keysOf(current)!) : show(current)}
-                      placeholder={prop.default === undefined ? "" : show(prop.default)}
+                      defaultValue={current == null ? "" : keysOf(current) ? keysText(keysOf(current)!) : show(current)}
+                      // An optional field's null default means "worked out by the node".
+                      placeholder={prop.default === undefined ? "" : prop.default === null ? "auto" : show(prop.default)}
                       title={`${prop.description ?? ""}\nKeyframes: t:v, t:v (0:1, 1:300) resolve at the timeline position`.trim()}
                       onBlur={(e) => {
                         const raw = e.target.value.trim();

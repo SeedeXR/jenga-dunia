@@ -8277,7 +8277,7 @@ pub mod terrain {
                         let blocked = ctx.with_layer(&nav.blocked, |b| Ok(b.clone()))?;
                         let per = match p.tiles {
                             None => vec![(String::new(), extent, jd_terrain::blocked_boxes(&blocked, &height, extent, nav.pad_m)?)],
-                            Some(n) if (2..=16).contains(&n) && height.width() % n == 0 && height.height() % n == 0 => {
+                            Some(n) if (2..=16).contains(&n) && jd_terrain::tile_span(height.width(), n, p.shared_edges).is_some() && jd_terrain::tile_span(height.height(), n, p.shared_edges).is_some() => {
                                 let te = [extent[0] / f64::from(n), extent[1] / f64::from(n)];
                                 let mut v = Vec::new();
                                 for ty in 0..n {

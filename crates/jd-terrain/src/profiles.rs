@@ -93,9 +93,23 @@ pub struct ProfileMaterial<'a> {
     pub blend: crate::mesh::Blend,
 }
 
+/// Samples a block spans along a side of `n` cut into `tiles` (`None` when it does not cut): plain
+/// cuts take n / tiles; shared-edge blocks take (n − 1) / tiles when that is whole — a 2ⁿ+1 world
+/// (Unity's 129, 513, …) cuts exactly, no resampling — else n / tiles of a resampled field.
+pub fn tile_span(n: u32, tiles: u32, shared: bool) -> Option<u32> {
+    if tiles == 0 {
+        None
+    } else if shared && n > tiles && (n - 1).is_multiple_of(tiles) {
+        Some((n - 1) / tiles)
+    } else {
+        n.is_multiple_of(tiles).then_some(n / tiles)
+    }
+}
+
 /// Block (tx, ty) of `f` cut into `tiles` × `tiles` (x east, y north): a plain cut of
-/// width / tiles samples, or — `shared` — tw + 1 samples of the field resampled to tiles × tw + 1,
-/// so a block's last row is its neighbour's first.
+/// width / tiles samples, or — `shared` — tw + 1 samples (tw from [`tile_span`]) of the field,
+/// resampled to tiles × tw + 1 unless it already has that size, so a block's last row is its
+/// neighbour's first.
 pub fn tile_of(
     f: &Heightfield,
     tiles: u32,
@@ -103,12 +117,21 @@ pub fn tile_of(
     ty: u32,
     shared: bool,
 ) -> JdResult<Heightfield> {
-    if tiles == 0
-        || tx >= tiles
-        || ty >= tiles
-        || !f.width().is_multiple_of(tiles)
-        || !f.height().is_multiple_of(tiles)
-    {
+    let spans = (
+        tile_span(f.width(), tiles, shared),
+        tile_span(f.height(), tiles, shared),
+    );
+    let (Some(tw), Some(th)) = spans else {
+        return Err(JdError::invalid(
+            "tiles",
+            format!(
+                "tile ({tx}, {ty}) of {tiles}² does not cut {}×{}",
+                f.width(),
+                f.height()
+            ),
+        ));
+    };
+    if tx >= tiles || ty >= tiles {
         return Err(JdError::invalid(
             "tiles",
             format!(
@@ -118,7 +141,6 @@ pub fn tile_of(
             ),
         ));
     }
-    let (tw, th) = (f.width() / tiles, f.height() / tiles);
     if !shared {
         return f.crop(tx * tw, ty * th, tw, th);
     }
@@ -154,8 +176,9 @@ pub fn export_profile(
 /// [`export_profile_with`] cut into `tiles × tiles` blocks, one engine folder per block
 /// (`tile_<x>_<y>/`, x east, y north from the south-west corner) sharing one height range so
 /// the blocks line up, plus a `tiles.json` manifest with each block's origin and size in metres.
-/// With `shared` the world is first resampled (bilinear, corners kept) to `tiles` × tw + 1
-/// samples a side, so every block has tw + 1 and neighbours repeat the same edge row — seams that
+/// With `shared` every block has tw + 1 samples and neighbours repeat the same edge row: a 2ⁿ+1
+/// world (size − 1 divides by `tiles`) is cut exactly, any other is first resampled (bilinear,
+/// corners kept) to `tiles` × tw + 1 samples a side ([`tile_span`]) — seams that
 /// meet (World Machine's "edge vertices should match the adjacent tiles"; Unity's 2ⁿ+1 neighbour
 /// terrains). Without it blocks are plain cuts and the report says the seams need welding.
 #[allow(clippy::too_many_arguments)]
@@ -176,14 +199,17 @@ pub fn export_profile_tiled(
         return Err(JdError::invalid("tiles", "must be within 2..=16"));
     }
     let (w, h) = (height.width(), height.height());
-    if w % tiles != 0 || h % tiles != 0 {
+    let (Some(tw), Some(th)) = (tile_span(w, tiles, shared), tile_span(h, tiles, shared)) else {
         return Err(JdError::invalid(
             "tiles",
             format!("{w}×{h} does not divide into {tiles}×{tiles} blocks"),
         )
-        .next("Pick a tile count that divides the resolution, or a resolution that divides."));
-    }
-    let (tw, th) = (w / tiles, h / tiles);
+        .next(if shared {
+            "Shared edges cut a resolution whose size − 1 (2ⁿ+1: 129, 513, …) or size divides by the tile count."
+        } else {
+            "Pick a tile count that divides the resolution, or a resolution that divides."
+        }));
+    };
     let stats = height.stats();
     let range = range_m.unwrap_or([stats.min, stats.max]);
     std::fs::create_dir_all(dir)?;
@@ -245,9 +271,12 @@ pub fn export_profile_tiled(
     }
     let side = if shared { [tw + 1, th + 1] } else { [tw, th] };
     let mut loss = Vec::new();
-    if shared {
+    // Three cases: shared edges cut exactly (a 2ⁿ+1 world: no loss), shared edges on a resampled
+    // world, plain cuts.
+    let exact = (tiles * tw + 1, tiles * th + 1) == (w, h);
+    if shared && !exact {
         loss.push(format!("tiles share their border row: the world was resampled (bilinear, corners kept) from {w}×{h} to {}×{} samples, so the tiles' heights are interpolated — a sharp peak can come out a little lower", tiles * tw + 1, tiles * th + 1));
-    } else {
+    } else if !shared {
         loss.push("tiles are plain cuts: neighbouring blocks share no edge row, so an engine that stitches tiles needs its seams welded (Unity: neighbour terrains; Unreal: World Partition's landscape streaming proxies)".to_owned());
     }
     if profile == EngineProfile::Unity && !(side[0] - 1).is_power_of_two() {
@@ -754,6 +783,24 @@ mod tests {
         // Plain cuts are the original samples.
         let cut = tile_of(&f, 2, 1, 0, false).expect("cut");
         assert_eq!((cut.width(), cut.get(0, 0)), (32, f.get(32, 0)));
+        // A 2ⁿ+1 world (65²) cuts exactly into shared-edge tiles: the original samples, no
+        // resampling (it was refused as "does not divide" before; found by the CLI/MCP smoke run).
+        let mut g = Heightfield::new(65, 65, 64, 0).expect("hf");
+        g.fill_with(|x, y| (x as f32 * 0.31).sin() * 10.0 + y as f32);
+        let ne = tile_of(&g, 2, 1, 1, true).expect("tile");
+        assert_eq!((ne.width(), ne.height()), (33, 33));
+        assert!(
+            (0..33)
+                .all(|k| ne.get(k, 0) == g.get(32 + k, 32) && ne.get(32, k) == g.get(64, 32 + k))
+        );
+        assert_eq!(
+            (
+                tile_span(65, 2, true),
+                tile_span(65, 2, false),
+                tile_span(64, 2, true)
+            ),
+            (Some(32), None, Some(32))
+        );
     }
 
     #[test]
@@ -868,6 +915,31 @@ mod tests {
             )
             .is_err(),
             "64 does not divide by 3"
+        );
+        // A 2ⁿ+1 world in shared-edge tiles: cut exactly, so neither the resampling nor the
+        // plain-cut note (its seams match; nothing to weld).
+        let mut g = Heightfield::new(65, 65, 64, 0).expect("hf");
+        g.fill_with(|x, y| (x + y) as f32);
+        let r = export_profile_tiled(
+            EngineProfile::Unity,
+            &g,
+            &[],
+            &[],
+            &dir.path().join("exact"),
+            None,
+            None,
+            [6400.0, 6400.0],
+            2,
+            None,
+            true,
+        )
+        .expect("exact");
+        assert!(
+            r.loss
+                .iter()
+                .all(|l| !l.contains("resampled") && !l.contains("plain cuts")),
+            "{:?}",
+            r.loss
         );
     }
 

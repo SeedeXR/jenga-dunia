@@ -28,7 +28,10 @@ pub const MAX_STEPS: u32 = 50_000;
 #[serde(deny_unknown_fields)]
 pub struct GlacierParams {
     /// Equilibrium-line altitude, metres: snow outlasts the summer above it, ice melts below.
-    pub ela_m: f32,
+    /// Unset: the 70th percentile of the terrain's heights, so the top 30 % gathers ice (a
+    /// starting point that fits any world's scale, INFERRED; set it for a real climate).
+    #[serde(default)]
+    pub ela_m: Option<f32>,
     /// Mass-balance gradient, metres of ice a year per metre above the ELA (≈ 0.007, INFERRED:
     /// mid-latitude valley glaciers run 0.005–0.01).
     #[serde(default = "d_gradient")]
@@ -66,7 +69,7 @@ impl GlacierParams {
     /// Finite ELA; non-negative rates; years in (0, 20 000].
     pub fn validate(&self) -> JdResult<()> {
         let ok = |v: f32| v.is_finite() && v >= 0.0;
-        if !self.ela_m.is_finite()
+        if !self.ela_m.is_none_or(f32::is_finite)
             || !ok(self.gradient)
             || !ok(self.max_accumulation_m)
             || !(self.years > 0.0 && self.years <= 20_000.0)
@@ -103,6 +106,19 @@ pub fn glaciate(
     cancel: Option<&AtomicBool>,
 ) -> JdResult<Glaciation> {
     p.validate()?;
+    // The 70th percentile from at most ~1 M strided samples (a 16k² world is 268 M), selected,
+    // not sorted.
+    let ela = p.ela_m.unwrap_or_else(|| {
+        let n = f64::from(h.width()) * f64::from(h.height());
+        let stride = (n / 1e6).sqrt().ceil().max(1.0) as usize;
+        let mut v: Vec<f32> = (0..h.height())
+            .step_by(stride)
+            .flat_map(|y| (0..h.width()).step_by(stride).map(move |x| (x, y)))
+            .map(|(x, y)| h.get(x, y))
+            .collect();
+        let k = (v.len() - 1) * 7 / 10;
+        *v.select_nth_unstable_by(k, f32::total_cmp).1
+    });
     if !spacing_m.iter().all(|s| *s > 0.0 && s.is_finite()) {
         return Err(JdError::invalid(
             "spacing_m",
@@ -220,7 +236,7 @@ pub fn glaciate(
                 let west = if x > 0 { qx[idx(x - 1, y)] } else { 0.0 };
                 let south = if y > 0 { qy[idx(x, y - 1)] } else { 0.0 };
                 let div = (east - west) / dx + (north - south) / dy;
-                let b = (f64::from(p.gradient) * (surf[i] - f64::from(p.ela_m)))
+                let b = (f64::from(p.gradient) * (surf[i] - f64::from(ela)))
                     .min(f64::from(p.max_accumulation_m));
                 ice[i] = (ice[i] + dt * (b - div)).max(0.0);
                 // Mean speed: the flux through the cell over its thickness.
@@ -288,7 +304,7 @@ mod tests {
             (1600.0 * (1.0 - d)).max(0.0)
         });
         let p = GlacierParams {
-            ela_m: 1000.0,
+            ela_m: Some(1000.0),
             gradient: 0.007,
             max_accumulation_m: 2.0,
             years: 400.0,
@@ -329,7 +345,7 @@ mod tests {
             &h,
             [94.0, 94.0],
             &GlacierParams {
-                ela_m: 5000.0,
+                ela_m: Some(5000.0),
                 ..p.clone()
             },
             None,
@@ -357,13 +373,31 @@ mod tests {
     }
 
     #[test]
+    fn with_no_ela_the_top_thirty_percent_gathers_ice() {
+        // Added from a menu with no params (the desktop's Add), the node still evaluates.
+        let p: GlacierParams = serde_json::from_value(serde_json::json!({})).expect("defaults");
+        assert_eq!(p.ela_m, None);
+        let bomber: crate::BomberParams =
+            serde_json::from_value(serde_json::json!({})).expect("bomber defaults");
+        assert!(bomber.count > 0 && bomber.size_m[0] < bomber.size_m[1]);
+        // A ramp 0..630 m west to east: the snow line falls at the 70th percentile (~441 m), so
+        // ice gathers in the east and none in the lowest columns.
+        let mut h = Heightfield::new(64, 64, 64, 0).expect("hf");
+        h.fill_with(|x, _| x as f32 * 10.0);
+        let g = glaciate(&h, [50.0, 50.0], &GlacierParams { years: 200.0, ..p }, None)
+            .expect("glacier");
+        assert!(g.ice.get(60, 32) > 0.0, "ice high up");
+        assert_eq!(g.ice.get(5, 32), 0.0, "none at the bottom");
+    }
+
+    #[test]
     fn a_fine_steep_world_ends_in_bounded_steps() {
         // 1 m cells on a steep 4 000 m cone (the review's stall case): the cells are coarsened to
         // ≥ 50 m and the steps capped, so it returns promptly.
         let mut h = Heightfield::new(256, 256, 256, 0).expect("hf");
         h.fill_with(|x, y| (4000.0 - ((x as f32 - 128.0).hypot(y as f32 - 128.0)) * 30.0).max(0.0));
         let p = GlacierParams {
-            ela_m: 1000.0,
+            ela_m: Some(1000.0),
             gradient: 0.01,
             max_accumulation_m: 3.0,
             years: 600.0,

@@ -7106,6 +7106,31 @@ mod tests {
     }
 
     #[test]
+    fn the_stack_offers_the_new_terrain_nodes_from_the_real_registry() {
+        // Bomber and glacier had required params (nothing to add them with): the real kinds now
+        // put every new chain node in the `+`.
+        let reg = jd_core::ops::Registry::with_builtins();
+        let r = reg.invoke(
+            &jd_core::ops::Context::default(),
+            jd_core::envelope::Request::new("graph.kinds", json!({})),
+        );
+        let kinds = r.result.expect("kinds");
+        let offered = stack_kinds(kinds.as_array().expect("array"));
+        for k in [
+            "jd.filter.heal@1",
+            "jd.filter.seamless@1",
+            "jd.shape.bomber@1",
+            "jd.erosion.glacier@1",
+            "jd.terrain.spline@1",
+        ] {
+            assert!(
+                offered.iter().any(|o| o == k),
+                "{k} missing from the stack's +"
+            );
+        }
+    }
+
+    #[test]
     fn the_header_job_line_reads_like_the_desktop() {
         let j = json!({ "op": "graph.evaluate", "total": 2, "done": 0, "current": "jd.noise.fbm@1", "elapsed_ms": 700 });
         assert_eq!(job_line(&j), "graph.evaluate · node 1/2 fbm · 0.7 s");

@@ -311,3 +311,22 @@ async fn the_reference_prompt_resources_metadata_and_measure_work_through_mcp() 
     );
     client.cancel().await.expect("shutdown");
 }
+
+include!("../../../fixtures/smoke/scenario.rs");
+
+/// Every 2026-11-30 feature (fixtures/smoke/wm-gaea.json) through the `jd-mcp` server: one tool
+/// call a step, paths inside the workspace.
+#[tokio::test]
+async fn the_new_features_scenario_runs_through_mcp() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let ws = dir.path().to_path_buf();
+    let proj = ws.join("Smoke.jdproj");
+    let client = connect(&["--scope", "all", "--workspace", ws.to_str().expect("utf8")]).await;
+    let mut saved = vec![("proj".to_owned(), proj.to_string_lossy().into_owned())];
+    for (i, step) in smoke_steps().iter().enumerate() {
+        let op = step["op"].as_str().expect("op");
+        let env = call(&client, op, smoke_params(step, &saved)).await;
+        smoke_check(i, step, &env, &proj, &mut saved);
+    }
+    client.cancel().await.expect("shutdown");
+}

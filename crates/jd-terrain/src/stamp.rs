@@ -475,10 +475,13 @@ pub struct BomberParams {
     #[serde(default = "d_bomb_shape")]
     pub shape: Primitive,
     /// How many to place (1..=5000); fewer land where a density mask is low.
+    #[serde(default = "d_bomb_count")]
     pub count: u32,
     /// Footprint diameter range, metres `[min, max]`.
+    #[serde(default = "d_bomb_size")]
     pub size_m: [f32; 2],
     /// Height range, metres `[min, max]` (negative digs).
+    #[serde(default = "d_bomb_height")]
     pub height_m: [f32; 2],
     /// Random rotation of each copy (else all face north).
     #[serde(default = "yes")]
@@ -498,6 +501,16 @@ pub struct BomberParams {
 }
 fn d_bomb_shape() -> Primitive {
     Primitive::Dome
+}
+// Defaults so the node can be added from a menu and tuned in the inspector.
+fn d_bomb_count() -> u32 {
+    12
+}
+fn d_bomb_size() -> [f32; 2] {
+    [80.0, 240.0]
+}
+fn d_bomb_height() -> [f32; 2] {
+    [10.0, 40.0]
 }
 fn d_bomb_falloff() -> f32 {
     0.3

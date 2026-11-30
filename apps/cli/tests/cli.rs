@@ -489,3 +489,43 @@ fn schema_write_emits_every_operation_and_node_kind() {
     .expect("json");
     assert!(kinds.as_array().map(Vec::len).unwrap_or(0) >= 9);
 }
+
+include!("../../../fixtures/smoke/scenario.rs");
+
+/// Every 2026-11-30 feature (fixtures/smoke/wm-gaea.json) through the `jd` binary, one process a
+/// step: graph mutations saved between processes, exports written where the step says.
+#[test]
+fn the_new_features_scenario_runs_through_the_cli() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let proj = dir.path().join("Smoke.jdproj");
+    let mut saved = vec![("proj".to_owned(), proj.to_string_lossy().into_owned())];
+    for (i, step) in smoke_steps().iter().enumerate() {
+        let op = step["op"].as_str().expect("op");
+        let params = smoke_params(step, &saved);
+        let mut cmd = jd();
+        cmd.args(["--json", "op", op]);
+        if op != "project.create" {
+            cmd.arg("--project").arg(&proj);
+            if op.starts_with("graph.") {
+                cmd.arg("--save");
+            }
+        }
+        let out = cmd
+            .args(["--params", &params.to_string()])
+            .output()
+            .expect("run");
+        // With --save a second envelope (the save) follows: take the step's own.
+        let text = String::from_utf8_lossy(&out.stdout);
+        let env = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|e| e["op"] == op)
+            .unwrap_or_else(|| {
+                panic!(
+                    "step {i} {op}: no envelope; stderr {}",
+                    String::from_utf8_lossy(&out.stderr)
+                )
+            });
+        smoke_check(i, step, &env, &proj, &mut saved);
+    }
+}
