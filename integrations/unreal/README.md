@@ -58,6 +58,8 @@ A profile exported with `water: true` carries `water.glb` and `water.json`: the 
 
 Roads: `roads.glb` (from `terrain.export_profile {roads: true}`: each placed spline's surface as a ribbon 5 cm above the terrain) imports and places as the water; the check reads its axis mapping from `roads.json`'s bounds (exact).
 
+Regions: `jd_region.place("<file>.glb.jd-region.json", landscape_location_cm=…)` imports a `terrain.export_mesh {region_m}` GLB and spawns it where it sits in the world — the Landscape's location + (extent_x × 50, extent_y × 50, 0) cm in the world's frame, + ((extent_x / 2 + x) × 100, (extent_y / 2 + z) × 100, 0) cm when `region_centred`. The check runs `jd_region.verify` on every region sidecar in the profile folder: each corner sample is a vertex at its true place (measured 0.001 cm; the check allows 0.01 cm, more on big worlds for float32 metres), and the world-frame and centred exports of the same region land on the same bounds (within 0.5 cm). A sidecar whose centre was moved 1 m fails it.
+
 Cliffs: `cliffs.glb` (from `terrain.export_profile {cliffs: {…}}`: the steep faces pushed out into overhangs) imports and places as the water, the heightmap being the base heightfield lowered under it; set its collision to complex-as-simple and give it a tri-planar rock material. The check maps its axes from `cliffs.json`'s bounds (exact).
 
 The flow map `water_flow.png` (water direction and Manning speed in R, G around 0.5, depth in B, water in A; layout and scale in `water.json` → `flow_map`) is data, not colour: import it with sRGB off and `TC_VectorDisplacementmap` compression (the check does: 512², linear) and sample it in the water material with the water mesh's UVs.

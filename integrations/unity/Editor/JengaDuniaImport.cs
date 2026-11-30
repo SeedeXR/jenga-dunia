@@ -28,9 +28,10 @@ namespace JengaDunia
         [Serializable] class CaveList { public CaveEntrance[] entrances; }
         [Serializable] class WaterDoc { public float[] probe; public string[] layers; }
         [Serializable] class OverlayDoc { public float[] probe; public float lift_m; }
+        [Serializable] class RegionDoc { public string file; public float[] world_extent_m; public bool centred; public float[] region_centre_m; public float[] probe_sw, probe_ne; }
         [Serializable] class Report
         {
-            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m; public int[] water_flow_px; public float[] water_flow_at_probe; public int road_triangles, cliff_triangles, cliff_vertices_under_terrain; public float road_probe_dist_m, road_ground_gap_m, cliff_probe_dist_m;
+            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m; public int[] water_flow_px; public float[] water_flow_at_probe; public int road_triangles, cliff_triangles, cliff_vertices_under_terrain; public float road_probe_dist_m, road_ground_gap_m, cliff_probe_dist_m; public int region_meshes, region_centred_meshes, region_probes_checked; public float region_probe_max_dist_m;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
         }
 
@@ -588,6 +589,50 @@ namespace JengaDunia
                         report.cliff_triangles = tris; report.cliff_probe_dist_m = dist; report.cliff_vertices_under_terrain = under;
                         if (under > 0) throw new Exception($"cliffs: {under} vertices lie under the terrain, which would show through");
                     }
+                }
+                // Region meshes (terrain.export_mesh {region_m} → <file>.jd-region.json): placed as the
+                // caves when written in the world's frame; a centred one at its centre — rotation
+                // Y = 180°, position (extent_x / 2 + x, 0, extent_y / 2 − z) with the world's extent.
+                // Each region's corner samples (the sidecar's probes) must be vertices where they are.
+                foreach (var regionSide in Directory.GetFiles(dir, "*.fbx.jd-region.json"))
+                {
+                    RegionDoc rd = null;
+                    try { rd = JsonUtility.FromJson<RegionDoc>(File.ReadAllText(regionSide)); } catch (ArgumentException) { }
+                    if (rd == null || rd.world_extent_m?.Length != 2 || rd.region_centre_m?.Length != 2)
+                    { report.warnings.Add($"{Path.GetFileName(regionSide)} is not a region sidecar this script reads: skipped"); continue; }
+                    var src = Path.Combine(dir, Path.GetFileName(rd.file ?? ""));
+                    // A user folder may hold a stale sidecar: skipped with a warning, the import goes on.
+                    if (!File.Exists(src)) { report.warnings.Add($"{Path.GetFileName(regionSide)} names {rd.file}, which is not in the folder: skipped"); continue; }
+                    // A region of another world (another extent) would sit off this Terrain.
+                    if (Math.Abs(rd.world_extent_m[0] - ex) > 0.01f || Math.Abs(rd.world_extent_m[1] - ez) > 0.01f)
+                    { report.warnings.Add($"region {rd.file} is from a {rd.world_extent_m[0]} × {rd.world_extent_m[1]} m world; this Terrain is {ex} × {ez} m: skipped"); continue; }
+                    var dst = "Assets/JengaDunia/region_" + Path.GetFileName(src);
+                    File.Copy(src, dst, true);
+                    AssetDatabase.ImportAsset(dst, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                    var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(dst) ?? throw new Exception("Unity made no model from " + dst);
+                    var placed = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                    float wx = rd.world_extent_m[0], wz = rd.world_extent_m[1];
+                    var at = rd.centred ? new Vector3(wx / 2 + rd.region_centre_m[0], 0, wz / 2 - rd.region_centre_m[1]) : new Vector3(wx / 2, 0, wz / 2);
+                    placed.transform.SetPositionAndRotation(at, Quaternion.Euler(0, 180, 0));
+                    overlays++;
+                    if (placed.GetComponentsInChildren<MeshFilter>().Length == 0) throw new Exception($"region {rd.file}: Unity made no mesh from it");
+                    var worst = 0f; var checkedProbes = 0;
+                    foreach (var pr in new[] { rd.probe_sw, rd.probe_ne })
+                    {
+                        if (pr == null || pr.Length != 3) continue; // on a hole, or decimated
+                        checkedProbes++;
+                        var probe = new Vector3(pr[0], pr[2], pr[1]);
+                        var near = float.MaxValue;
+                        foreach (var mf in placed.GetComponentsInChildren<MeshFilter>())
+                            foreach (var v in mf.sharedMesh.vertices) near = Math.Min(near, (mf.transform.TransformPoint(v) - probe).sqrMagnitude);
+                        worst = Math.Max(worst, Mathf.Sqrt(near));
+                    }
+                    report.region_meshes++;
+                    report.region_probes_checked += checkedProbes;
+                    if (checkedProbes == 0) report.warnings.Add($"region {rd.file}: no probe to check (decimated, or its corners on holes): placed, not measured");
+                    if (rd.centred) report.region_centred_meshes++;
+                    report.region_probe_max_dist_m = Math.Max(report.region_probe_max_dist_m, worst);
+                    if (worst > 0.01f) throw new Exception($"region {rd.file}: a corner sample is {worst:F3} m from the placed mesh: the placement is wrong");
                 }
                 if (caveRoots.Count > 0 || water != null || overlays > 0) UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");
                 report.terrain_size = new[] { data.size.x, data.size.y, data.size.z };

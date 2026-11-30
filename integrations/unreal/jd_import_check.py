@@ -231,9 +231,29 @@ try:
             n = jd_nav.verify(profile)
             report["nav"] = n
             nav_ok = n["placed"] == n["volumes"] and abs(n["agent_max_slope"] - n["max_slope_deg"]) < 0.01
+        # Region meshes (terrain.export_mesh {region_m} → <file>.jd-region.json): placed by jd_region
+        # (the module users run), every corner probe a vertex at its true place within the row's
+        # tolerance (0.01 cm, more on big worlds: the file holds float32 metres).
+        region_ok = True
+        if any(f.endswith(".glb.jd-region.json") for f in os.listdir(profile)):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import jd_region
+            report["regions"] = jd_region.verify(profile)
+            skipped = [r for r in report["regions"] if "skipped" in r]
+            rows = [r for r in report["regions"] if "skipped" not in r]
+            for r in skipped:
+                report["notes"].append(f"region sidecar {r['file']} skipped: {r['skipped']}")
+            # Exports of one rectangle, in the world's frame or centred, land on the same bounds —
+            # compared where both are whole (a hole or decimation may trim an edge).
+            whole = [r for r in rows if r["probes_checked"] == 2]
+            same = all(abs(a - b) < 0.5 for r in whole for q in whole if r["region_m"] == q["region_m"]
+                       for a, b in zip(r["bounds_min_cm"] + r["bounds_max_cm"], q["bounds_min_cm"] + q["bounds_max_cm"]))
+            region_ok = same and all(r["probe_max_dist_cm"] <= r["tolerance_cm"] for r in rows)
+            if any(r["probes_checked"] == 0 for r in rows):
+                report["notes"].append("a region had no probe to check (decimated, or its corners on holes): placed, not measured")
         # The profile promises a 16-bit grayscale heightmap and 8-bit grayscale weightmaps.
         flow_ok = "water_flow" not in report or (report["water_flow"]["srgb"] is False and min(report["water_flow"]["size"]) > 0)
-        report["ok"] = cave_ok and mat_ok and scatter_ok and nav_ok and flow_ok and (
+        report["ok"] = cave_ok and mat_ok and scatter_ok and nav_ok and flow_ok and region_ok and (
             bool(hm.get("size"))
             and fmt(hm) == "TSF G16"
             and all(fmt(v) == "TSF G8" for v in weights.values())

@@ -5260,6 +5260,69 @@ pub mod graph {
             let res = r.result.expect("centred");
             assert_eq!(res["region_centre_m"], serde_json::json!([-115.0, 15.0]));
             assert_eq!(res["collision"]["region_centre_m"], res["region_centre_m"]);
+            // The sidecar the engine importers place it by: its probes are the region's corner
+            // vertices at their true place (u, v from the south-west corner).
+            let side: Value = serde_json::from_slice(
+                &std::fs::read(dir.path().join("c.obj.jd-region.json")).expect("sidecar"),
+            )
+            .expect("json");
+            assert_eq!(
+                (side["centred"].as_bool(), side["region_centre_m"].clone()),
+                (Some(true), serde_json::json!([-115.0, 15.0]))
+            );
+            let want = ctx
+                .with_layer("height", |hf| Ok((hf.get(10, 20), hf.get(30, 40))))
+                .expect("h");
+            assert_eq!(
+                (side["probe_sw"].clone(), side["probe_ne"].clone()),
+                (
+                    serde_json::json!([105.0, 205.0, want.0]),
+                    serde_json::json!([305.0, 405.0, want.1])
+                )
+            );
+            // Probes only where vertices are sure: a hole on the last quad's south-west cell (29, 39:
+            // the region's cells 10..30 × 20..40) takes the north-east corner's one quad, so no
+            // north-east probe; a decimated export moves vertices, so no probes at all.
+            let mut holes = jd_terrain::Heightfield::new(64, 64, 64, 0).expect("holes");
+            holes.fill_with(|x, y| if (x, y) == (29, 39) { 1.0 } else { 0.0 });
+            ctx.set_layer_for(&ctx.project_root().expect("open"), "holes", holes)
+                .expect("layer");
+            let side = |params: Value| -> Value {
+                let name = params["path"].as_str().expect("path").to_owned();
+                assert_eq!(
+                    call(&reg, &ctx, "terrain.export_mesh", params).status,
+                    Status::Ok
+                );
+                serde_json::from_slice(
+                    &std::fs::read(format!("{name}.jd-region.json")).expect("sidecar"),
+                )
+                .expect("json")
+            };
+            let holed = side(
+                serde_json::json!({ "path": dir.path().join("h.glb"), "step": 1, "region_m": region, "holes": "holes" }),
+            );
+            assert!(
+                holed["probe_sw"].is_array() && holed.get("probe_ne").is_none_or(Value::is_null),
+                "{holed}"
+            );
+            let decimated = side(
+                serde_json::json!({ "path": dir.path().join("d.glb"), "region_m": region, "target_triangles": 100 }),
+            );
+            assert!(
+                decimated["probe_sw"].is_null() && decimated["probe_ne"].is_null(),
+                "{decimated}"
+            );
+            // A path exported as a region, then whole: the region sidecar goes with the region.
+            for params in [
+                serde_json::json!({ "path": dir.path().join("s.obj"), "step": 1, "region_m": region }),
+                serde_json::json!({ "path": dir.path().join("s.obj"), "step": 1 }),
+            ] {
+                assert_eq!(
+                    call(&reg, &ctx, "terrain.export_mesh", params).status,
+                    Status::Ok
+                );
+            }
+            assert!(!dir.path().join("s.obj.jd-region.json").exists());
             let centred: Vec<[f32; 3]> = std::fs::read_to_string(dir.path().join("c.obj"))
                 .expect("obj")
                 .lines()
@@ -8075,6 +8138,7 @@ pub mod terrain {
                 // the region's centre minus the world's: frame x east, z south), so a region drops in
                 // beside the rest of the world, the caves and the water in any DCC or engine.
                 let mut materials = materials;
+                let world_extent = extent;
                 let mut extent = extent;
                 let mut offset = [0.0, 0.0];
                 let region = match p.region_m {
@@ -8114,10 +8178,22 @@ pub mod terrain {
                 // Centred on itself on request; the report says where its centre goes either way.
                 let centre = offset;
                 let offset = if p.region_centred { [0.0, 0.0] } else { centre };
-                let mut report = ctx.with_layer(&p.layer, |full| {
+                let (mut report, probes) = ctx.with_layer(&p.layer, |full| {
                     let cut = region.map(|[x0, y0, w, h]| full.crop(x0, y0, w, h)).transpose()?;
                     let hf = cut.as_ref().unwrap_or(full);
+                    // A region's south-west and north-east samples (vertices of every step's grid) at
+                    // their true place: u east, v north from the world's south-west corner, z.
+                    let sp = [world_extent[0] / f64::from(full.width()), world_extent[1] / f64::from(full.height())];
                     let step = p.step.unwrap_or_else(|| jd_terrain::auto_step(hf.width(), hf.height(), p.max_vertices));
+                    // Only samples sure to be vertices: none when decimation may move them, none whose one
+                    // quad is a hole (a quad is kept by its south-west cell, as `quad_kept` reads it).
+                    let probes = region.map(|[x0, y0, w, h]| {
+                        let (gw, gh) = ((w - 1).div_ceil(step) + 1, (h - 1).div_ceil(step) + 1);
+                        [((0, 0), (0, 0)), ((w - 1, h - 1), ((gw - 2) * step, (gh - 2) * step))].map(|((i, j), quad)| {
+                            let holed = holes.as_ref().is_some_and(|m| m.get(quad.0, quad.1) >= 0.5);
+                            (!holed && p.target_triangles.is_none()).then(|| [(f64::from(x0 + i) + 0.5) * sp[0], (f64::from(y0 + j) + 0.5) * sp[1], f64::from(hf.get(i, j))])
+                        })
+                    });
                     if p.step.is_none() && step > 1 {
                         warnings.push(Warning::new(
                             "W_MESH_DECIMATED",
@@ -8135,12 +8211,32 @@ pub mod terrain {
                         let cpath = path.with_file_name(format!("{stem}_collision.{ext}"));
                         report.collision = Some(Box::new(jd_terrain::export_collision(hf, extent, &cpath, c, holes.as_ref(), offset)?));
                     }
-                    Ok(report)
+                    Ok((report, probes))
                 })?;
                 // Every file written carries it: the LODs and the collision mesh move with the region.
                 report.region_centre_m = region.map(|_| centre);
                 for r in report.lods.iter_mut().chain(report.collision.as_deref_mut()) {
                     r.region_centre_m = report.region_centre_m;
+                }
+                // `<file>.jd-region.json`: what the Unity importer and Unreal's jd_region place the
+                // region by, and the probes they check it against.
+                let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                let sidecar = path.with_file_name(format!("{file}.jd-region.json"));
+                if let (Some(r), Some([sw, ne])) = (p.region_m, probes) {
+                    let doc = serde_json::json!({
+                        "file": file,
+                        "frame": "mesh: x east, y up, z south, metres; centred on the world unless `centred` (then on itself, its centre at region_centre_m); probe_sw / probe_ne: the region's corner samples as vertices, u east, v north from the world's south-west corner, z height (absent on a hole or when decimated)",
+                        "world_extent_m": world_extent,
+                        "region_m": r,
+                        "centred": p.region_centred,
+                        "region_centre_m": centre,
+                        "probe_sw": sw,
+                        "probe_ne": ne,
+                    });
+                    std::fs::write(&sidecar, serde_json::to_vec_pretty(&doc).map_err(|e| JdError::new(ErrorCode::E_INTERNAL, e.to_string()))?)?;
+                } else {
+                    // A whole-world export over an earlier region export: its sidecar must not place this.
+                    let _ = std::fs::remove_file(&sidecar);
                 }
                 ctx.with_project(|proj| crate::geo::write_attribution_txt(proj, path.parent().unwrap_or(proj.root())).map(|_| ()))?;
                 Ok((report, warnings))

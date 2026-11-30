@@ -125,7 +125,16 @@ function resolveProps(schema: unknown): Record<string, Prop> {
 }
 
 /** Editor for an array of flat objects: one block of fields per element, blur applies, elements can be added and removed. */
-function StructuredEditor({ columns, rows, testId, onChange }: { columns: Record<string, ItemProp>; rows: Record<string, unknown>[]; testId: string; onChange: (rows: Record<string, unknown>[]) => void }) {
+function StructuredEditor({ columns, rows, read, testId, onChange }: { columns: Record<string, ItemProp>; rows: Record<string, unknown>[]; read: () => Record<string, unknown>[]; testId: string; onChange: (rows: Record<string, unknown>[]) => Promise<unknown> | void }) {
+  // Each edit is a patch applied, when it is sent, to the core's latest rows (`read`, from the
+  // store), one send at a time: two quick blurs (a name, then a range) both land even while the
+  // first set_param is in flight (seen as an e2e flake under load), and a refused edit changes
+  // nothing for the next one to build on.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const commit = (patch: (rows: Record<string, unknown>[]) => Record<string, unknown>[]) => {
+    const [get, send] = [read, onChange]; // this node's, even if the selection moves on meanwhile
+    queue.current = queue.current.then(() => send(patch(get()))).catch(() => undefined);
+  };
   const fmt = (v: unknown, c: ItemProp): string => (v === null || v === undefined ? "" : c.kind === "range2" && Array.isArray(v) ? v.map((x) => String(Number(Number(x).toPrecision(7)))).join(",") : String(v));
   const parse = (raw: string, c: ItemProp): unknown => {
     const t = raw.trim();
@@ -136,10 +145,15 @@ function StructuredEditor({ columns, rows, testId, onChange }: { columns: Record
     return t;
   };
   const set = (i: number, k: string, raw: string, c: ItemProp) => {
-    const next = rows.map((r, j) => (j === i ? { ...r, [k]: parse(raw, c) } : r));
-    const v = next[i]?.[k];
-    if (v === undefined) delete next[i]?.[k];
-    onChange(next);
+    const value = parse(raw, c);
+    commit((rows) =>
+      rows.map((r, j) => {
+        if (j !== i) return r;
+        const next = { ...r, [k]: value };
+        if (value === undefined) delete next[k];
+        return next;
+      }),
+    );
   };
   const blank = (): Record<string, unknown> => Object.fromEntries(Object.entries(columns).map(([k, c]) => [k, c.nullable ? null : c.kind === "string" ? "" : c.kind === "boolean" ? false : c.kind === "range2" ? [0, 1] : 0]));
   return (
@@ -154,7 +168,7 @@ function StructuredEditor({ columns, rows, testId, onChange }: { columns: Record
               {i + 1}
               {typeof row.name === "string" && row.name ? ` · ${row.name}` : ""}
             </span>
-            <button className="text-jd-error" title="Remove row" onClick={() => onChange(rows.filter((_, j) => j !== i))} data-testid={`${testId}-remove-${i}`}>
+            <button className="text-jd-error" title="Remove row" onClick={() => commit((rows) => rows.filter((_, j) => j !== i))} data-testid={`${testId}-remove-${i}`}>
               <Trash2 size={11} />
             </button>
           </div>
@@ -166,7 +180,7 @@ function StructuredEditor({ columns, rows, testId, onChange }: { columns: Record
           ))}
         </div>
       ))}
-      <button className="btn mt-1 px-1.5 py-0" onClick={() => onChange([...rows, blank()])} data-testid={`${testId}-add`}>
+      <button className="btn mt-1 px-1.5 py-0" onClick={() => commit((rows) => [...rows, blank()])} data-testid={`${testId}-add`}>
         <Plus size={11} /> row
       </button>
     </div>
@@ -465,10 +479,15 @@ function Inner({ inspector }: { inspector: boolean }) {
                   <span className="text-jd-fg-1">{key}</span>
                   {prop.structured && prop.items ? (
                     <StructuredEditor
+                      key={sel.id}
                       columns={prop.items}
                       rows={Array.isArray(current) ? (current as Record<string, unknown>[]) : []}
+                      read={() => {
+                        const v = useStore.getState().graph.nodes.find((n) => n.id === sel.id)?.params?.[key];
+                        return Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
+                      }}
                       testId={`param-${key}`}
-                      onChange={(rows) => void s.setParam(sel.id, key, rows.length === 0 ? null : rows)}
+                      onChange={(rows) => s.setParam(sel.id, key, rows.length === 0 ? null : rows)}
                     />
                   ) : prop.structured || prop.nested ? (
                     <span className="text-jd-fg-2" data-testid={`param-${key}-count`}>
