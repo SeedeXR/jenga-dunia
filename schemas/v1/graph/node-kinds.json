@@ -1372,6 +1372,81 @@
     }
   },
   {
+    "kind": "jd.erosion.glacier@1",
+    "description": "Glaciers (Gaea's Glacier, but flowing): ice grows where the surface is above the equilibrium line `ela_m` (mass balance `gradient` per metre, at most `max_accumulation_m` a year), flows downhill by the shallow-ice approximation (Glen's law n = 3, temperate ice) for `years`, and its sliding carves the bed (ė = `erosion_k` · speed over `erosion_years`) into U-shaped valleys and cirques. Outputs the carved terrain, the `ice` thickness (m) and the `glacier` mask; publish `ice` over the terrain as snow-white material or as its own layer. The ice runs on a coarse copy (≤ 128 cells a side)",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      },
+      {
+        "name": "ice",
+        "ty": "heightfield",
+        "required": false
+      },
+      {
+        "name": "glacier",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "GlacierParams",
+      "description": "Glacier settings.",
+      "type": "object",
+      "properties": {
+        "ela_m": {
+          "description": "Equilibrium-line altitude, metres: snow outlasts the summer above it, ice melts below.",
+          "type": "number",
+          "format": "float"
+        },
+        "gradient": {
+          "description": "Mass-balance gradient, metres of ice a year per metre above the ELA (≈ 0.007, INFERRED:\nmid-latitude valley glaciers run 0.005–0.01).",
+          "type": "number",
+          "format": "float",
+          "default": 0.007000000216066837
+        },
+        "max_accumulation_m": {
+          "description": "Most ice a year can add, metres (accumulation does not grow without bound with height).",
+          "type": "number",
+          "format": "float",
+          "default": 2.0
+        },
+        "years": {
+          "description": "Years of flow, (0, 20 000] (the ice approaches its steady shape in a few hundred).",
+          "type": "number",
+          "format": "float",
+          "default": 600.0
+        },
+        "erosion_years": {
+          "description": "Years of the steady glacier's erosion applied to the bed (0 = none).",
+          "type": "number",
+          "format": "float",
+          "default": 20000.0
+        },
+        "erosion_k": {
+          "description": "Erosion per metre of sliding (Hallet's K).",
+          "type": "number",
+          "format": "float",
+          "default": 0.00009999999747378752
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ela_m"
+      ]
+    }
+  },
+  {
     "kind": "jd.erosion.hydraulic@1",
     "description": "Hydraulic erosion (virtual pipes / shallow water): rain flows downhill, dissolves, carries and deposits sediment; outputs terrain, water depth and suspended sediment; an optional `hardness` field (0..1) drops the dissolving rate to a tenth on hard rock; an optional `rain` field (0..1, e.g. `jd.climate.rain@1`) scales `rain_rate` per cell; an optional `drains` mask (> 0.5, e.g. a sea or river-mouth mask) lets water and its sediment leave the field there; an optional `soil` field (metres of loose material on the rock) is stripped at the full rate before the rock underneath and receives every deposit, and comes back as the `soil` output; `engine: gpu` runs the same passes on the headless GPU",
     "inputs": [

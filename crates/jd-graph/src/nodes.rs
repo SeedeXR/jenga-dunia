@@ -2072,6 +2072,17 @@ pub fn register_all(r: &mut Registry) {
             Ok(out("out", jd_terrain::heal(field(i, "in")?, hp.step_m, hp.iterations)?))
         },
     ).with_memory(8.0));
+    r.register(NodeDef::new::<jd_terrain::GlacierParams, _>(
+        "jd.erosion.glacier@1",
+        "Glaciers (Gaea's Glacier, but flowing): ice grows where the surface is above the equilibrium line `ela_m` (mass balance `gradient` per metre, at most `max_accumulation_m` a year), flows downhill by the shallow-ice approximation (Glen's law n = 3, temperate ice) for `years`, and its sliding carves the bed (ė = `erosion_k` · speed over `erosion_years`) into U-shaped valleys and cirques. Outputs the carved terrain, the `ice` thickness (m) and the `glacier` mask; publish `ice` over the terrain as snow-white material or as its own layer. The ice runs on a coarse copy (≤ 128 cells a side)",
+        vec![port("in", PortType::Heightfield, true)],
+        vec![port("out", PortType::Heightfield, false), port("ice", PortType::Heightfield, false), port("glacier", PortType::Heightfield, false)],
+        |ctx, p, i| {
+            let gp: jd_terrain::GlacierParams = params(p)?;
+            let g = jd_terrain::glaciate(field(i, "in")?, spacing_m(ctx), &gp, Some(&ctx.cancel))?;
+            Ok(BTreeMap::from([("out".to_owned(), Value::field(g.bed)), ("ice".to_owned(), Value::field(g.ice)), ("glacier".to_owned(), Value::field(g.mask))]))
+        },
+    ).with_memory(16.0).with_check(jd_terrain::GlacierParams::validate));
     r.register(NodeDef::new::<SeamlessParams, _>(
         "jd.filter.seamless@1",
         "Make the field tile: blended with itself shifted by half its size, weighted by a window that is 0 at the edges and 1 inside `blend` × half the size, so the far edge continues into the near one (Gaea's Seamless) — repeating backdrops and tiled worlds",

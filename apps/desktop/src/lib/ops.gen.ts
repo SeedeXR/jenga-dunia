@@ -2863,6 +2863,22 @@ diffuse, unstructured lowering, more deepens the same gullies. */
   "radius"?: number;
 };
 
+export type NodeParams_jd_erosion_glacier_1 = {
+  /** Equilibrium-line altitude, metres: snow outlasts the summer above it, ice melts below. */
+  "ela_m": number;
+  /** Mass-balance gradient, metres of ice a year per metre above the ELA (≈ 0.007, INFERRED:
+mid-latitude valley glaciers run 0.005–0.01). */
+  "gradient"?: number;
+  /** Most ice a year can add, metres (accumulation does not grow without bound with height). */
+  "max_accumulation_m"?: number;
+  /** Years of flow, (0, 20 000] (the ice approaches its steady shape in a few hundred). */
+  "years"?: number;
+  /** Years of the steady glacier's erosion applied to the bed (0 = none). */
+  "erosion_years"?: number;
+  /** Erosion per metre of sliding (Hallet's K). */
+  "erosion_k"?: number;
+};
+
 export type Engine = "cpu" | "gpu";
 
 export type NodeParams_jd_erosion_hydraulic_1 = {
@@ -3734,6 +3750,7 @@ export interface NodeKinds {
   "jd.erosion.coastal@1": NodeParams_jd_erosion_coastal_1;
   "jd.erosion.debris@1": NodeParams_jd_erosion_debris_1;
   "jd.erosion.droplet@1": NodeParams_jd_erosion_droplet_1;
+  "jd.erosion.glacier@1": NodeParams_jd_erosion_glacier_1;
   "jd.erosion.hydraulic@1": NodeParams_jd_erosion_hydraulic_1;
   "jd.erosion.karst@1": NodeParams_jd_erosion_karst_1;
   "jd.erosion.stream_power@1": NodeParams_jd_erosion_stream_power_1;

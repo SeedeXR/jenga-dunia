@@ -21,6 +21,7 @@ pub mod export;
 pub mod falls;
 pub mod fbx;
 pub mod flow;
+pub mod glacier;
 pub mod heightfield;
 pub mod import;
 pub mod karst;
@@ -82,6 +83,7 @@ pub use flow::{
     flow_accumulation_sourced, flow_accumulation_with, river_water, sea_level, wetness_index,
     wetness_index_with,
 };
+pub use glacier::{Glaciation, GlacierParams, glaciate};
 pub use heightfield::{Heightfield, HeightfieldStats, Tile, TileCoord};
 pub use import::{
     ForeignImport, GeoTags, geotiff_tags, looks_normalised, read_foreign, read_foreign_with_tags,

@@ -141,7 +141,7 @@ Full runs: [Snow cover](cli-quickstart.md#snow-cover) and [Snowpack](cli-quickst
 
 ![Three panels: the height field; the still snow depth, thinner on steep ground; the avalanched depth with the steep flanks bare and the hollows below them bright](images/cli-snow-avalanche.png)
 
-**Not modelled:** glaciers and ice flow, firn, cornices and sky-view shading of snow.
+**Glaciers:** `jd.erosion.glacier@1` grows ice above an equilibrium line, flows it by the shallow-ice approximation and carves U-shaped valleys (see the CLI guide's Glaciers). **Sunlight:** `jd.analysis.sunlight@1` gives the shaded slopes where snow lingers. **Not modelled:** firn, cornices, ice temperature and calving.
 
 ## Volcanoes and lava
 
