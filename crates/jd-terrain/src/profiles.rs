@@ -255,6 +255,7 @@ pub fn export_profile_with_holes(
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     };
     for m in materials {
+        m.tiling.validate()?;
         if !safe(&m.name) {
             return Err(JdError::invalid(
                 "materials",
@@ -407,8 +408,8 @@ pub fn export_profile_with_holes(
                 "smoothness": 1.0 - m.roughness, "emissive": m.emissive,
             });
             let tile = match (&m.detail, &m.texture) {
-                (Some(d), _) => Some(crate::detail::bake_detail(d, m.albedo, m.roughness)?),
-                (None, Some(t)) => Some(t.tile(m.roughness)?),
+                (Some(d), _) => Some(crate::detail::bake_detail(d, m.albedo, m.roughness, true)?),
+                (None, Some(t)) => Some(t.tile(m.roughness, true)?),
                 (None, None) => None,
             };
             if let Some(tile) = tile {
@@ -423,15 +424,14 @@ pub fn export_profile_with_holes(
                 entry["detail_albedo"] = serde_json::json!(fa);
                 entry["detail_normal"] = serde_json::json!(fn_);
                 // Each engine's packing of the same set (linear data, import without sRGB).
+                let p = tile.packs.as_ref().ok_or_else(|| {
+                    JdError::new(jd_types::ErrorCode::E_INTERNAL, "packs not baked")
+                })?;
                 let packs: &[(&str, &str, &Vec<u8>)] = match profile {
-                    EngineProfile::Unity => &[("detail_mask", "mask", &tile.packs.unity_mask)],
+                    EngineProfile::Unity => &[("detail_mask", "mask", &p.unity_mask)],
                     EngineProfile::Unreal => &[
-                        (
-                            "detail_albedo_height",
-                            "albedo_height",
-                            &tile.packs.albedo_height,
-                        ),
-                        ("detail_orm", "orm", &tile.packs.unreal_orm),
+                        ("detail_albedo_height", "albedo_height", &p.albedo_height),
+                        ("detail_orm", "orm", &p.unreal_orm),
                     ],
                 };
                 for (key, suffix, bytes) in packs {
@@ -441,7 +441,6 @@ pub fn export_profile_with_holes(
                     entry[*key] = serde_json::json!(f);
                 }
                 entry["tile_m"] = serde_json::json!(tile.tile_m);
-                m.tiling.validate()?;
                 entry["tiling"] = serde_json::json!(m.tiling);
                 entry["detail_px"] = serde_json::json!(tile.px);
             }

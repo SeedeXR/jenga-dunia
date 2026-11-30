@@ -2291,7 +2291,8 @@ for blending the tiles in a viewport; empty without details. */
 };
 
 export type TexturesPackRequest = {
-  /** The maps (paths in the project's assets/ or absolute); `tile_m` is unused here. */
+  /** The maps (paths in the project's assets/ or absolute); `tile_m` must be positive but
+does not change the packs. */
   "texture": TextureSpec;
   /** Roughness where the set has no roughness map. */
   "roughness"?: number;

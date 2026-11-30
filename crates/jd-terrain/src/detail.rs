@@ -119,8 +119,8 @@ pub struct DetailTile {
     pub albedo: Vec<u8>,
     /// The tangent-space normal tile (OpenGL, +Y up), PNG.
     pub normal: Vec<u8>,
-    /// The channel packs.
-    pub packs: Packs,
+    /// The channel packs, when asked for (exports): encoding them costs four more PNGs per tile.
+    pub packs: Option<Packs>,
     /// Tile side, pixels.
     pub px: u32,
     /// Metres per repeat.
@@ -189,9 +189,14 @@ fn pack(n: u32, c: &Channels<'_>) -> JdResult<Packs> {
     })
 }
 
-/// Bake the albedo and normal tiles for `d` in the layer's colour (sRGB 0..1) and roughness: the
-/// relief is the packs' height, AO open, metallic 0.
-pub fn bake_detail(d: &Detail, albedo: [f32; 3], roughness: f32) -> JdResult<DetailTile> {
+/// Bake the albedo and normal tiles for `d` in the layer's colour (sRGB 0..1) and roughness, with
+/// the [`Packs`] when `with_packs`: the relief is the packs' height, AO open, metallic 0.
+pub fn bake_detail(
+    d: &Detail,
+    albedo: [f32; 3],
+    roughness: f32,
+    with_packs: bool,
+) -> JdResult<DetailTile> {
     d.validate(0)?;
     let n = d.px;
     let mut alb = Vec::with_capacity((n * n * 3) as usize);
@@ -221,17 +226,21 @@ pub fn bake_detail(d: &Detail, albedo: [f32; 3], roughness: f32) -> JdResult<Det
     }
     let texels = (n * n) as usize;
     let rough = vec![(roughness.clamp(0.0, 1.0) * 255.0).round() as u8; texels];
-    let packs = pack(
-        n,
-        &Channels {
-            albedo: &alb,
-            normal: &nrm,
-            height: &height,
-            roughness: &rough,
-            ao: &vec![255; texels],
-            metallic: &vec![0; texels],
-        },
-    )?;
+    let packs = with_packs
+        .then(|| {
+            pack(
+                n,
+                &Channels {
+                    albedo: &alb,
+                    normal: &nrm,
+                    height: &height,
+                    roughness: &rough,
+                    ao: &vec![255; texels],
+                    metallic: &vec![0; texels],
+                },
+            )
+        })
+        .transpose()?;
     Ok(DetailTile {
         albedo: png(&alb, n)?,
         normal: png(&nrm, n)?,
@@ -362,6 +371,12 @@ impl TextureSet {
             }
         }
         let albedo = open(files.albedo)?.into_rgb8();
+        if files.smoothness && files.roughness.is_none() {
+            return Err(JdError::invalid(
+                "texture.smoothness",
+                "says the roughness file holds smoothness, but no roughness file is given",
+            ));
+        }
         let mut roughness = grey(files.roughness)?;
         if files.smoothness
             && let Some(r) = roughness.as_mut()
@@ -377,11 +392,14 @@ impl TextureSet {
                 let (lo, hi) = l
                     .pixels()
                     .fold((255u8, 0u8), |(lo, hi), p| (lo.min(p.0[0]), hi.max(p.0[0])));
-                let span = f32::from(hi.saturating_sub(lo)).max(1.0);
+                // A flat albedo has no relief: mid height, the mean surface.
+                let span = f32::from(hi - lo);
                 Some(image::GrayImage::from_fn(l.width(), l.height(), |x, y| {
-                    image::Luma([
-                        ((f32::from(l.get_pixel(x, y).0[0] - lo) / span) * 255.0).round() as u8,
-                    ])
+                    image::Luma([if span == 0.0 {
+                        128
+                    } else {
+                        ((f32::from(l.get_pixel(x, y).0[0] - lo) / span) * 255.0).round() as u8
+                    }])
                 }))
             }
             None => None,
@@ -442,9 +460,9 @@ impl TextureSet {
         ]
     }
 
-    /// The set as an exportable tile at `px`, with its packs: a flat normal, mid height, the
-    /// layer's `roughness`, open AO and no metal where a map was not given.
-    pub fn tile(&self, roughness: f32) -> JdResult<DetailTile> {
+    /// The set as an exportable tile at `px`, with its packs when `with_packs`: a flat normal,
+    /// mid height, the layer's `roughness`, open AO and no metal where a map was not given.
+    pub fn tile(&self, roughness: f32, with_packs: bool) -> JdResult<DetailTile> {
         self.validate()?;
         let n = self.px;
         let fit = image::imageops::FilterType::Triangle;
@@ -457,20 +475,24 @@ impl TextureSet {
             Some(i) => image::imageops::resize(i, n, n, fit).into_raw(),
             None => vec![or; (n * n) as usize],
         };
-        let packs = pack(
-            n,
-            &Channels {
-                albedo: alb.as_raw(),
-                normal: &nrm,
-                height: &grey(&self.height, 128),
-                roughness: &grey(
-                    &self.roughness,
-                    (roughness.clamp(0.0, 1.0) * 255.0).round() as u8,
-                ),
-                ao: &grey(&self.ao, 255),
-                metallic: &grey(&self.metallic, 0),
-            },
-        )?;
+        let packs = with_packs
+            .then(|| {
+                pack(
+                    n,
+                    &Channels {
+                        albedo: alb.as_raw(),
+                        normal: &nrm,
+                        height: &grey(&self.height, 128),
+                        roughness: &grey(
+                            &self.roughness,
+                            (roughness.clamp(0.0, 1.0) * 255.0).round() as u8,
+                        ),
+                        ao: &grey(&self.ao, 255),
+                        metallic: &grey(&self.metallic, 0),
+                    },
+                )
+            })
+            .transpose()?;
         Ok(DetailTile {
             albedo: png(alb.as_raw(), n)?,
             normal: png(&nrm, n)?,
@@ -526,7 +548,7 @@ mod tests {
             [1.0, 0.0, 0.0],
             "wraps every tile_m"
         );
-        let tile = set.tile(0.7).expect("tile");
+        let tile = set.tile(0.7, true).expect("tile");
         assert_eq!(tile.px, 16);
         let img = image::load_from_memory(&tile.albedo)
             .expect("png")
@@ -545,7 +567,7 @@ mod tests {
                 px: 8,
                 ..set.clone()
             }
-            .tile(0.7)
+            .tile(0.7, true)
             .is_err()
         );
     }
@@ -592,7 +614,7 @@ mod tests {
             16,
         )
         .expect("load");
-        let t = set.tile(0.5).expect("tile");
+        let t = set.tile(0.5, true).expect("tile");
         let px = |bytes: &[u8]| {
             image::load_from_memory(bytes)
                 .expect("png")
@@ -605,15 +627,21 @@ mod tests {
             [140, 155, 240, 255],
             "DirectX green flipped to OpenGL"
         );
-        assert_eq!(px(&t.packs.albedo_height), [200, 150, 100, 90]);
-        assert_eq!(px(&t.packs.normal_roughness), [140, 155, 240, 60]);
         assert_eq!(
-            px(&t.packs.unity_mask),
+            px(&t.packs.as_ref().unwrap().albedo_height),
+            [200, 150, 100, 90]
+        );
+        assert_eq!(
+            px(&t.packs.as_ref().unwrap().normal_roughness),
+            [140, 155, 240, 60]
+        );
+        assert_eq!(
+            px(&t.packs.as_ref().unwrap().unity_mask),
             [30, 220, 90, 255 - 60],
             "R metallic, G AO, B height, A smoothness"
         );
         assert_eq!(
-            px(&t.packs.unreal_orm),
+            px(&t.packs.as_ref().unwrap().unreal_orm),
             [220, 60, 30, 255],
             "R AO, G roughness, B metallic"
         );
@@ -625,16 +653,22 @@ mod tests {
             metallic: None,
             ..set
         };
-        let t = bare.tile(0.4).expect("tile");
-        assert_eq!(px(&t.packs.unity_mask), [0, 255, 128, 255 - 102]);
-        assert_eq!(px(&t.packs.unreal_orm), [255, 102, 0, 255]);
+        let t = bare.tile(0.4, true).expect("tile");
+        assert_eq!(
+            px(&t.packs.as_ref().unwrap().unity_mask),
+            [0, 255, 128, 255 - 102]
+        );
+        assert_eq!(
+            px(&t.packs.as_ref().unwrap().unreal_orm),
+            [255, 102, 0, 255]
+        );
         // The procedural grain packs its relief as the height.
         let d = Detail {
             px: 32,
             ..Default::default()
         };
-        let g = bake_detail(&d, [0.5, 0.4, 0.3], 0.8).expect("bake");
-        let mask = image::load_from_memory(&g.packs.unity_mask)
+        let g = bake_detail(&d, [0.5, 0.4, 0.3], 0.8, true).expect("bake");
+        let mask = image::load_from_memory(&g.packs.as_ref().unwrap().unity_mask)
             .expect("png")
             .to_rgba8();
         let (lo, hi) = mask
@@ -675,6 +709,35 @@ mod tests {
             set.roughness.as_ref().expect("r").get_pixel(0, 0).0[0],
             255 - 60
         );
+        // A flat albedo has no relief to derive: mid height. Smoothness without a file is refused.
+        let flat = dir.path().join("flat.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([90, 90, 90]))
+            .save(&flat)
+            .expect("save");
+        let files = TextureFiles {
+            albedo: &flat,
+            normal: None,
+            normal_directx: false,
+            height: None,
+            roughness: None,
+            ao: None,
+            metallic: None,
+            smoothness: false,
+            height_from_albedo: true,
+        };
+        let set = TextureSet::load(files, 4.0, 16).expect("load");
+        assert!(set.height.expect("h").pixels().all(|p| p.0[0] == 128));
+        assert!(
+            TextureSet::load(
+                TextureFiles {
+                    smoothness: true,
+                    ..files
+                },
+                4.0,
+                16
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -683,7 +746,7 @@ mod tests {
             px: 64,
             ..Default::default()
         };
-        let t = bake_detail(&d, [0.5, 0.4, 0.3], 0.8).unwrap();
+        let t = bake_detail(&d, [0.5, 0.4, 0.3], 0.8, true).unwrap();
         assert_eq!((t.px, t.tile_m), (64, 8.0));
         let img = image::load_from_memory(&t.albedo).unwrap().to_rgb8();
         assert_eq!(img.dimensions(), (64, 64));
@@ -722,10 +785,10 @@ mod tests {
         });
         assert!(zmin > 200 && xs > 1000, "z {zmin}, varied x {xs}");
         assert!(Detail { tile_m: 0.0, ..d }.validate(0).is_err());
-        assert!(bake_detail(&Detail { bump: 2.0, ..d }, [0.0; 3], 0.8).is_err());
+        assert!(bake_detail(&Detail { bump: 2.0, ..d }, [0.0; 3], 0.8, false).is_err());
         // Determinism.
         assert_eq!(
-            bake_detail(&d, [0.5, 0.4, 0.3], 0.8).unwrap().albedo,
+            bake_detail(&d, [0.5, 0.4, 0.3], 0.8, true).unwrap().albedo,
             t.albedo
         );
     }

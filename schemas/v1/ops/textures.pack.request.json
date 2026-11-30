@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "texture": {
-      "description": "The maps (paths in the project's assets/ or absolute); `tile_m` is unused here.",
+      "description": "The maps (paths in the project's assets/ or absolute); `tile_m` must be positive but\ndoes not change the packs.",
       "$ref": "#/$defs/TextureSpec"
     },
     "roughness": {

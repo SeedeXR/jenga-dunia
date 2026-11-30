@@ -968,6 +968,9 @@ pub mod builtin {
             "Save the project's look with the project — the material stack, the scatter settings and the viewport sun (scene.json → look); fields left out keep their value — journaled like every mutation, returned by project.open / project.info",
             Scope::ProjectWrite,
             |ctx, args| {
+                for m in args.materials.iter().flatten() {
+                    m.tiling.validate()?;
+                }
                 ctx.with_project(|p| {
                     mutate(p, "project.set_look", serde_json::to_value(&args)?)?;
                     Ok((summary(p), Vec::new()))
@@ -6371,7 +6374,8 @@ pub mod terrain {
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct TexturesPack {
-        /// The maps (paths in the project's assets/ or absolute); `tile_m` is unused here.
+        /// The maps (paths in the project's assets/ or absolute); `tile_m` must be positive but
+        /// does not change the packs.
         pub texture: TextureSpec,
         /// Roughness where the set has no roughness map.
         #[serde(default = "default_pack_roughness")]
@@ -7057,15 +7061,16 @@ pub mod terrain {
                     return Err(JdError::invalid("name", "letters, digits, '_' and '-' only"));
                 }
                 let set = texture_of(ctx, &Some(p.texture.clone()))?.ok_or_else(|| JdError::invalid("texture", "required"))?;
-                let tile = set.tile(p.roughness)?;
+                let tile = set.tile(p.roughness, true)?;
+                let packs = tile.packs.as_ref().ok_or_else(|| JdError::new(ErrorCode::E_INTERNAL, "packs not baked"))?;
                 let dir = ctx.with_project(|proj| Ok(if p.dir.is_absolute() { p.dir.clone() } else { proj.root().join("exports").join(&p.dir) }))?;
                 std::fs::create_dir_all(&dir)?;
                 let mut files = Vec::new();
                 for (suffix, bytes) in [
-                    ("albedo_height", &tile.packs.albedo_height),
-                    ("normal_roughness", &tile.packs.normal_roughness),
-                    ("mask", &tile.packs.unity_mask),
-                    ("orm", &tile.packs.unreal_orm),
+                    ("albedo_height", &packs.albedo_height),
+                    ("normal_roughness", &packs.normal_roughness),
+                    ("mask", &packs.unity_mask),
+                    ("orm", &packs.unreal_orm),
                     ("normal", &tile.normal),
                 ] {
                     let f = format!("{}_{suffix}.png", p.name);

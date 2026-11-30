@@ -54,19 +54,25 @@ def _sample(mat, tex, coords, x, y, sampler):
 
 
 def _vnoise(p, out):
-    """HLSL value noise of float2 `p` into float `out` (0..1)."""
-    h = lambda o: f"frac(sin(dot({out}_i + float2({o}), float2(127.1, 311.7))) * 43758.5453)"
-    return (f"float2 {out}_i = floor({p}); float2 {out}_f = frac({p}); float2 {out}_s = {out}_f * {out}_f * (3.0 - 2.0 * {out}_f);\n"
-            f"float {out} = lerp(lerp({h('0, 0')}, {h('1, 0')}, {out}_s.x), lerp({h('0, 1')}, {h('1, 1')}, {out}_s.x), {out}_s.y);\n")
+    """HLSL value noise of float2 `p` into float `out` (0..1): the viewport's `vnoise`/`hash21`."""
+    code = f"float2 {out}_i = floor({p}); float2 {out}_f = frac({p}); float2 {out}_s = {out}_f * {out}_f * (3.0 - 2.0 * {out}_f);\n"
+    for k, o in enumerate(("0, 0", "1, 0", "0, 1", "1, 1")):
+        q = f"{out}_q{k}"
+        code += (f"float2 {q} = frac(({out}_i + float2({o})) * float2(123.34, 456.21)); {q} += dot({q}, {q} + 45.32);"
+                 f" float {out}_h{k} = frac({q}.x * {q}.y);\n")
+    return code + f"float {out} = lerp(lerp({out}_h0, {out}_h1, {out}_s.x), lerp({out}_h2, {out}_h3, {out}_s.x), {out}_s.y);\n"
 
 
 def _tiled_sample(mat, tex, coords, x, y, kind, tiling, tile_m):
     """A tile sample that hides its repetition — the viewport's algorithm as a Custom HLSL node:
     `detile` blends two copies offset by slow noise (Inigo Quilez, technique 3), `cliff` projects
-    the tile from the sides on steep ground (tri-planar, world cm), `macro_variation` varies the
-    colour over `macro_m` metres. Returns (node, output) giving float4 (normals unpacked to XYZ)."""
+    the tile from the sides on steep ground (tri-planar, world cm; colour and ORM only — a side-
+    projected normal tile would need its axes turned to the face, so normals stay top-down),
+    `macro_variation` varies the colour over `macro_m` metres. Same noise as the viewport; where
+    the blotches land follows each one's UV and world origin. Returns (node, output) giving float4
+    (normals unpacked to XYZ)."""
     detile, macro = float(tiling.get("detile", 0)), float(tiling.get("macro_variation", 0))
-    cliff = bool(tiling.get("cliff", False))
+    cliff = bool(tiling.get("cliff", False)) and kind != "normal"
     sampler = {"colour": unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, "normal": unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL,
                "masks": unreal.MaterialSamplerType.SAMPLERTYPE_MASKS}[kind]
     if detile <= 0 and not cliff and (macro <= 0 or kind != "colour"):
@@ -136,9 +142,12 @@ def build(profile, dest="/Game/JengaDunia/Landscape"):
     if not layers:
         raise RuntimeError("materials.json has no masked layers: nothing to blend")
     tools = unreal.AssetToolsHelpers.get_asset_tools()
+    # Rebuilt in place: a Landscape that already uses M_JD_Landscape keeps it.
     if unreal.EditorAssetLibrary.does_asset_exist(f"{dest}/M_JD_Landscape"):
-        unreal.EditorAssetLibrary.delete_asset(f"{dest}/M_JD_Landscape")
-    mat = tools.create_asset("M_JD_Landscape", dest, unreal.Material, unreal.MaterialFactoryNew())
+        mat = unreal.EditorAssetLibrary.load_asset(f"{dest}/M_JD_Landscape")
+        MEL.delete_all_material_expressions(mat)
+    else:
+        mat = tools.create_asset("M_JD_Landscape", dest, unreal.Material, unreal.MaterialFactoryNew())
     blends = {}
     for i, (key, prop) in enumerate((("colour", unreal.MaterialProperty.MP_BASE_COLOR),
                                      ("normal", unreal.MaterialProperty.MP_NORMAL),

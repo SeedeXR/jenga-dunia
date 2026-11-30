@@ -292,7 +292,16 @@ fn a_running_job_shows_in_the_header_and_cancel_or_esc_stops_it() {
     };
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::R);
     running(&mut h);
-    h.get(egui_kittest::kittest::by().label_contains("graph.evaluate · node "));
+    // The node shows once its first progress event arrives (later than the job line under load).
+    let until = Instant::now() + Duration::from_secs(30);
+    while h
+        .query_by_label_contains("graph.evaluate · node ")
+        .is_none()
+    {
+        assert!(Instant::now() < until, "no node in the job line");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     h.get_all_by_label("Cancel").next().unwrap().click();
     settle(&mut h, |a| cancelled(a) == 1);
     assert!(

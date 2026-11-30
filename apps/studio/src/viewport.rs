@@ -473,7 +473,8 @@ fn vnoise(p: vec2<f32>) -> f32 {
 // One sample of a detail tile that hides its repetition: `detile` blends two copies offset by
 // slowly varying noise (Inigo Quilez's texture repetition, technique 3 — offsets, never rotations,
 // so normal tiles stay valid); on steep ground, with `cliff_m` > 0, the tile is projected from the
-// sides (tri-planar) at that many metres per repeat instead of stretched down the face. Explicit
+// sides (tri-planar) at that many metres per repeat instead of stretched down the face — colour
+// only: a side-projected normal tile would need its axes turned to the face, so normals pass 0. Explicit
 // gradients keep the extra samples seam-free and mip-correct.
 fn tile_sample(t: texture_2d<f32>, uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, detile: f32, cliff_m: f32) -> vec4<f32> {
     let dx = dpdx(uv);
@@ -618,21 +619,21 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
             let w = textureSample(detail_weights, samp, i.uv);
             let r0 = i.uv * vec2<f32>(u.detail_u.x, u.detail_v.x);
             albedo = mix(albedo, macro_var(tile_sample(detail_a0, r0, i.world, flat_n, u.detail_detile.x, u.detail_cliff.x).rgb, i.world, u.detail_macro.x, u.detail_macro_m.x), w.r);
-            nm = mix(nm, tile_sample(detail_n0, r0, i.world, flat_n, u.detail_detile.x, u.detail_cliff.x).xyz, w.r);
+            nm = mix(nm, tile_sample(detail_n0, r0, i.world, flat_n, u.detail_detile.x, 0.0).xyz, w.r);
             if (u.detail_u.y > 0.0) {
                 let r1 = i.uv * vec2<f32>(u.detail_u.y, u.detail_v.y);
                 albedo = mix(albedo, macro_var(tile_sample(detail_a1, r1, i.world, flat_n, u.detail_detile.y, u.detail_cliff.y).rgb, i.world, u.detail_macro.y, u.detail_macro_m.y), w.g);
-                nm = mix(nm, tile_sample(detail_n1, r1, i.world, flat_n, u.detail_detile.y, u.detail_cliff.y).xyz, w.g);
+                nm = mix(nm, tile_sample(detail_n1, r1, i.world, flat_n, u.detail_detile.y, 0.0).xyz, w.g);
             }
             if (u.detail_u.z > 0.0) {
                 let r2 = i.uv * vec2<f32>(u.detail_u.z, u.detail_v.z);
                 albedo = mix(albedo, macro_var(tile_sample(detail_a2, r2, i.world, flat_n, u.detail_detile.z, u.detail_cliff.z).rgb, i.world, u.detail_macro.z, u.detail_macro_m.z), w.b);
-                nm = mix(nm, tile_sample(detail_n2, r2, i.world, flat_n, u.detail_detile.z, u.detail_cliff.z).xyz, w.b);
+                nm = mix(nm, tile_sample(detail_n2, r2, i.world, flat_n, u.detail_detile.z, 0.0).xyz, w.b);
             }
             if (u.detail_u.w > 0.0) {
                 let r3 = i.uv * vec2<f32>(u.detail_u.w, u.detail_v.w);
                 albedo = mix(albedo, macro_var(tile_sample(detail_a3, r3, i.world, flat_n, u.detail_detile.w, u.detail_cliff.w).rgb, i.world, u.detail_macro.w, u.detail_macro_m.w), w.a);
-                nm = mix(nm, tile_sample(detail_n3, r3, i.world, flat_n, u.detail_detile.w, u.detail_cliff.w).xyz, w.a);
+                nm = mix(nm, tile_sample(detail_n3, r3, i.world, flat_n, u.detail_detile.w, 0.0).xyz, w.a);
             }
         }
         // Tangent space for the tiles: +x east (u), +y north (v), +z the macro normal.

@@ -396,9 +396,12 @@ fn bake_maps_body(
     let mut details = Vec::new();
     for (k, l) in layers.iter().enumerate() {
         if let Some(d) = &l.detail {
-            details.push((k, crate::detail::bake_detail(d, l.albedo, l.roughness)?));
+            details.push((
+                k,
+                crate::detail::bake_detail(d, l.albedo, l.roughness, false)?,
+            ));
         } else if let Some(t) = &l.texture {
-            details.push((k, t.tile(l.roughness)?));
+            details.push((k, t.tile(l.roughness, false)?));
         }
     }
     let detail_weights = if details.is_empty() {
