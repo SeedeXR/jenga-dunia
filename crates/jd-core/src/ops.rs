@@ -6140,11 +6140,12 @@ pub mod graph {
             let worker = std::thread::spawn(move || {
                 call(&reg2, &ctx2, "graph.evaluate", serde_json::json!({}))
             });
-            // Wait until the job shows up, then cancel it through the op.
+            // Wait until the job shows up with its plan (it is listed a moment before the evaluator
+            // publishes the node count: 0 / 0 then, seen on a CI runner), then cancel it.
             let mut listed = None;
             for _ in 0..200 {
                 let jobs = ctx.jobs.list();
-                if let Some(j) = jobs.first() {
+                if let Some(j) = jobs.first().filter(|j| j.total > 0) {
                     listed = Some(j.clone());
                     break;
                 }
