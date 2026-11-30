@@ -14256,7 +14256,7 @@ expression: list
           "default": null
         },
         "region_m": {
-          "description": "Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`\nfrom the south-west corner (Gaea's region builds); materials and holes are cut with it.",
+          "description": "Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`\nfrom the south-west corner (Gaea's region builds); materials and holes are cut with it.\nThe mesh keeps the world's frame — every vertex where the whole-world mesh has it — and\nreaches one sample into its east and north neighbours, so regions exported side by side\nmeet with no offsets to apply.",
           "type": [
             "array",
             "null"

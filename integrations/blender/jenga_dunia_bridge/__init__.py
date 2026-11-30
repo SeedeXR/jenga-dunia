@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
 
 
@@ -53,8 +53,12 @@ def _adopt(objects, collection, prefix):
             obj.name = f"{prefix} {obj.name}"
 
 
-def import_project(context, binary, project, layer, step, texture, scatter_mask, spacing_m, seed, caves=True, water=True):
+def import_project(context, binary, project, layer, step, texture, scatter_mask, spacing_m, seed, caves=True, water=True, region=None):
     """Export through `jd` and import into a new collection. Returns (terrain objects, instance count, mesh report).
+
+    With `region` (u0, v0, u1, v1 metres from the south-west corner), only that rectangle of the
+    terrain comes in, at full resolution, where it sits in the world — beside the caves, water and
+    instances, which keep the whole world.
 
     With `caves`, every `jd.cave.system@1` node comes along: its walls and speleothems as a mesh in
     the terrain's frame, and the terrain exported with the `cave_holes` layer so it opens over the mouths.
@@ -69,18 +73,14 @@ def import_project(context, binary, project, layer, step, texture, scatter_mask,
     published = [(n.get("params") or {}).get("layer", "") for n in graph.get("nodes", []) if n.get("kind", "").startswith("jd.output.height@")]
     has_water = water and (any(l == "lakes" or l.endswith("_water") for l in published) or any(n.get("kind") == "jd.hydrology.waterfalls@1" for n in graph.get("nodes", [])))
     holes = any(n.get("kind", "").startswith("jd.output.height@") and (n.get("params") or {}).get("layer") == "cave_holes" for n in graph.get("nodes", []))
+    params = {"layer": layer, "path": mesh_path, "texture": bool(texture)}
+    if step > 0:
+        params["step"] = step
     if cave_ids and holes:
-        params = {"layer": layer, "path": mesh_path, "texture": bool(texture), "holes": "cave_holes"}
-        if step > 0:
-            params["step"] = step
-        report = run_jd(binary, ["op", "terrain.export_mesh", "--project", project, "--params", json.dumps(params)])
-    else:
-        args = ["export", "mesh", "--project", project, "--layer", layer, mesh_path]
-        if step > 0:
-            args += ["--step", str(step)]
-        if not texture:
-            args.append("--no-texture")
-        report = run_jd(binary, args)
+        params["holes"] = "cave_holes"
+    if region:
+        params["region_m"] = [float(c) for c in region]
+    report = run_jd(binary, ["op", "terrain.export_mesh", "--project", project, "--params", json.dumps(params)])
 
     collection = bpy.data.collections.new(f"JD {name}")
     context.scene.collection.children.link(collection)
@@ -142,6 +142,7 @@ class JD_OT_import_project(bpy.types.Operator, ImportHelper):
     scatter_mask: StringProperty(name="Scatter mask", default="", description="0..1 layer to scatter instances from (empty = none)")
     spacing_m: FloatProperty(name="Spacing (m)", default=40.0, min=0.1)
     seed: IntProperty(name="Seed", default=1, min=0)
+    region: FloatVectorProperty(name="Region (m)", size=4, default=(0.0, 0.0, 0.0, 0.0), description="u0, v0, u1, v1 from the world's south-west corner: import only that rectangle at full resolution, in place (all 0 = the whole world)")
 
     def execute(self, context):
         addon = context.preferences.addons.get(__package__)
@@ -151,7 +152,8 @@ class JD_OT_import_project(bpy.types.Operator, ImportHelper):
             return {"CANCELLED"}
         project = os.path.dirname(self.filepath) if os.path.isfile(self.filepath) else self.filepath
         try:
-            terrain, count, report = import_project(context, binary, project, self.layer, self.step, self.texture, self.scatter_mask, self.spacing_m, self.seed)
+            region = tuple(self.region) if any(self.region) else None
+            terrain, count, report = import_project(context, binary, project, self.layer, self.step, self.texture, self.scatter_mask, self.spacing_m, self.seed, region=region)
         except (RuntimeError, OSError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}

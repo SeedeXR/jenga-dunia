@@ -233,7 +233,7 @@ pub fn export_fbx(
     step: u32,
     texture: bool,
 ) -> JdResult<MeshExportReport> {
-    export_fbx_with_holes(hf, extent_m, path, step, texture, None)
+    export_fbx_with_holes(hf, extent_m, path, step, texture, None, [0.0, 0.0])
 }
 
 /// Write one mesh object as a binary FBX 7.4 document (metres, +Y up): `polygons` in FBX form
@@ -589,7 +589,8 @@ pub fn export_fbx_mesh(
     })
 }
 
-/// [`export_fbx`] leaving out the quads a 0..1 `holes` mask marks (≥ 0.5).
+/// [`export_fbx`] leaving out the quads a 0..1 `holes` mask marks (≥ 0.5), every vertex moved by
+/// `offset_m` (frame x east, z south).
 pub fn export_fbx_with_holes(
     hf: &Heightfield,
     extent_m: [f64; 2],
@@ -597,8 +598,9 @@ pub fn export_fbx_with_holes(
     step: u32,
     texture: bool,
     holes: Option<&Heightfield>,
+    offset_m: [f64; 2],
 ) -> JdResult<MeshExportReport> {
-    let mesh = GridMesh::build_with(hf, extent_m, step, holes)?;
+    let mesh = GridMesh::build_at(hf, extent_m, step, holes, offset_m)?;
     let [gw, gh] = mesh.grid;
 
     // Quads a→b→d→c are counter-clockwise from +Y (row c is north of row a, at −Z); the last

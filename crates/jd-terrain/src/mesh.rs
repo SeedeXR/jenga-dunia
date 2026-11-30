@@ -122,6 +122,7 @@ pub fn export_collision(
     path: &Path,
     step: u32,
     holes: Option<&Heightfield>,
+    offset_m: [f64; 2],
 ) -> JdResult<MeshExportReport> {
     if step == 0 {
         return Err(JdError::invalid("collision", "the step must be ≥ 1"));
@@ -129,7 +130,17 @@ pub fn export_collision(
     let low = min_filter(hf, step)?;
     // A coarse quad goes only where everything around it is a hole: visible ground keeps its floor.
     let holes = holes.map(|m| min_filter(m, step)).transpose()?;
-    export_mesh_with_holes(&low, extent_m, path, step, false, None, &[], holes.as_ref())
+    export_mesh_with_holes(
+        &low,
+        extent_m,
+        path,
+        step,
+        false,
+        None,
+        &[],
+        holes.as_ref(),
+        offset_m,
+    )
 }
 
 /// Topology summary of an indexed triangle list — the checks a mesh importer trips over.
@@ -931,10 +942,20 @@ pub fn export_glb_with(
     texture: bool,
     materials: &[MaterialLayer],
 ) -> JdResult<MeshExportReport> {
-    export_glb_with_holes(hf, extent_m, path, step, texture, materials, None)
+    export_glb_with_holes(
+        hf,
+        extent_m,
+        path,
+        step,
+        texture,
+        materials,
+        None,
+        [0.0, 0.0],
+    )
 }
 
-/// [`export_glb_with`] leaving out the quads a 0..1 `holes` mask marks (≥ 0.5).
+/// [`export_glb_with`] leaving out the quads a 0..1 `holes` mask marks (≥ 0.5), every vertex moved
+/// by `offset_m` (frame x east, z south; `[0, 0]` = centred on the field).
 #[allow(clippy::too_many_arguments)]
 pub fn export_glb_with_holes(
     hf: &Heightfield,
@@ -944,6 +965,7 @@ pub fn export_glb_with_holes(
     texture: bool,
     materials: &[MaterialLayer],
     holes: Option<&Heightfield>,
+    offset_m: [f64; 2],
 ) -> JdResult<MeshExportReport> {
     if let Some(m) = holes
         && (m.width(), m.height()) != (hf.width(), hf.height())
@@ -979,8 +1001,8 @@ pub fn export_glb_with_holes(
     }
     let (sx, sz) = (extent_m[0] / w as f64, extent_m[1] / h as f64);
     let sample = |gx: u32, gz: u32| hf.get((gx * step).min(w - 1), (gz * step).min(h - 1));
-    let xm = |gx: u32| ((gx * step).min(w - 1) as f64 + 0.5) * sx - extent_m[0] / 2.0;
-    let zm = |gz: u32| extent_m[1] / 2.0 - ((gz * step).min(h - 1) as f64 + 0.5) * sz;
+    let xm = |gx: u32| ((gx * step).min(w - 1) as f64 + 0.5) * sx - extent_m[0] / 2.0 + offset_m[0];
+    let zm = |gz: u32| extent_m[1] / 2.0 - ((gz * step).min(h - 1) as f64 + 0.5) * sz + offset_m[1];
 
     let mut bin: Vec<u8> =
         Vec::with_capacity((n_vertices as usize) * 32 + ((gw - 1) * (gh - 1)) as usize * 24);
@@ -1250,6 +1272,19 @@ pub struct GridMesh {
 }
 
 impl GridMesh {
+    /// Move every vertex by `offset_m` (frame x east, frame z south), after anything that reads
+    /// positions back as samples (decimation UVs, normal-map baking): a decimated region written
+    /// where it sits in the world's frame. A grid is built in place instead ([`GridMesh::build_at`]).
+    pub fn shift(&mut self, offset_m: [f64; 2]) {
+        if offset_m == [0.0, 0.0] {
+            return;
+        }
+        for p in self.positions.as_chunks_mut::<3>().0 {
+            p[0] += offset_m[0] as f32;
+            p[2] += offset_m[1] as f32;
+        }
+    }
+
     /// Axis-aligned bounds of the vertices `(min, max)`; `(MAX, MIN)` when there are none.
     pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -1282,6 +1317,19 @@ impl GridMesh {
         step: u32,
         holes: Option<&Heightfield>,
     ) -> JdResult<Self> {
+        Self::build_at(hf, extent_m, step, holes, [0.0, 0.0])
+    }
+
+    /// [`GridMesh::build_with`] with every vertex moved by `offset_m` (frame x east, z south),
+    /// added in f64 before the one rounding to f32 — so a region's vertices match the whole-world
+    /// mesh's to f32 precision whatever the cell size (no second rounding from a later shift).
+    pub fn build_at(
+        hf: &Heightfield,
+        extent_m: [f64; 2],
+        step: u32,
+        holes: Option<&Heightfield>,
+        offset_m: [f64; 2],
+    ) -> JdResult<Self> {
         hf.validate_finite()?;
         if let Some(m) = holes
             && (m.width(), m.height()) != (hf.width(), hf.height())
@@ -1313,8 +1361,10 @@ impl GridMesh {
         }
         let (sx, sz) = (extent_m[0] / w as f64, extent_m[1] / h as f64);
         let sample = |gx: u32, gz: u32| hf.get((gx * step).min(w - 1), (gz * step).min(h - 1));
-        let xm = |gx: u32| ((gx * step).min(w - 1) as f64 + 0.5) * sx - extent_m[0] / 2.0;
-        let zm = |gz: u32| extent_m[1] / 2.0 - ((gz * step).min(h - 1) as f64 + 0.5) * sz;
+        let xm =
+            |gx: u32| ((gx * step).min(w - 1) as f64 + 0.5) * sx - extent_m[0] / 2.0 + offset_m[0];
+        let zm =
+            |gz: u32| extent_m[1] / 2.0 - ((gz * step).min(h - 1) as f64 + 0.5) * sz + offset_m[1];
         let n = (gw * gh) as usize;
         let (mut positions, mut normals, mut uvs) = (
             Vec::with_capacity(n * 3),
@@ -1943,11 +1993,14 @@ pub fn export_mesh_with(
         target_triangles,
         materials,
         None,
+        [0.0, 0.0],
     )
 }
 
 /// [`export_mesh_with`] with an optional 0..1 hole mask: marked quads (≥ 0.5) are left out of
-/// every format (GLB and FBX directly; the others through the grid-mesh writer).
+/// every format (GLB and FBX directly; the others through the grid-mesh writer). Every vertex is
+/// moved by `offset_m` (frame x east, z south): a region cut from a world passes its centre minus
+/// the world's, so it lands where the whole-world mesh has it; `[0, 0]` centres it on itself.
 #[allow(clippy::too_many_arguments)]
 pub fn export_mesh_with_holes(
     hf: &Heightfield,
@@ -1958,6 +2011,7 @@ pub fn export_mesh_with_holes(
     target_triangles: Option<u32>,
     materials: &[MaterialLayer],
     holes: Option<&Heightfield>,
+    offset_m: [f64; 2],
 ) -> JdResult<MeshExportReport> {
     let ext = path
         .extension()
@@ -1967,12 +2021,12 @@ pub fn export_mesh_with_holes(
         && target_triangles.is_none()
         && !matches!(ext.as_deref(), None | Some("glb") | Some("fbx"))
     {
-        let grid = GridMesh::build_with(hf, extent_m, step, holes)?;
+        let grid = GridMesh::build_at(hf, extent_m, step, holes, offset_m)?;
         return write_decimated(&grid, ext.as_deref(), extent_m, path, step, None);
     }
     if let Some(target) = target_triangles {
         let grid = GridMesh::build_with(hf, extent_m, step, holes)?;
-        let mesh = crate::decimate::decimate(&grid, extent_m, target)?;
+        let mut mesh = crate::decimate::decimate(&grid, extent_m, target)?;
         let maps = (texture && matches!(ext.as_deref(), None | Some("glb")))
             .then(|| {
                 bake_maps_against(
@@ -1984,19 +2038,20 @@ pub fn export_mesh_with_holes(
                 )
             })
             .transpose()?;
+        mesh.shift(offset_m);
         return write_decimated(&mesh, ext.as_deref(), extent_m, path, step, maps.as_ref());
     }
     match ext.as_deref() {
-        None | Some("glb") => {
-            export_glb_with_holes(hf, extent_m, path, step, texture, materials, holes)
+        None | Some("glb") => export_glb_with_holes(
+            hf, extent_m, path, step, texture, materials, holes, offset_m,
+        ),
+        Some("obj" | "stl" | "ply" | "usda" | "usdc" | "usdz") => {
+            let grid = GridMesh::build_at(hf, extent_m, step, None, offset_m)?;
+            write_decimated(&grid, ext.as_deref(), extent_m, path, step, None)
         }
-        Some("obj") => export_obj(hf, extent_m, path, step),
-        Some("stl") => export_stl(hf, extent_m, path, step),
-        Some("ply") => export_ply(hf, extent_m, path, step),
-        Some("usda") => export_usda(hf, extent_m, path, step),
-        Some("usdc") => export_usdc(hf, extent_m, path, step),
-        Some("usdz") => export_usdz(hf, extent_m, path, step),
-        Some("fbx") => crate::fbx::export_fbx_with_holes(hf, extent_m, path, step, texture, holes),
+        Some("fbx") => {
+            crate::fbx::export_fbx_with_holes(hf, extent_m, path, step, texture, holes, offset_m)
+        }
         Some(other) => Err(JdError::new(
             jd_types::ErrorCode::E_FORMAT_UNSUPPORTED,
             format!("unsupported mesh extension `{other}`"),
@@ -2160,10 +2215,12 @@ pub fn export_mesh_lods_with(
         lods,
         materials,
         None,
+        [0.0, 0.0],
     )
 }
 
-/// [`export_mesh_lods_with`] with an optional hole mask applied to every level.
+/// [`export_mesh_lods_with`] with an optional hole mask applied to every level, every level moved
+/// by `offset_m` as [`export_mesh_with_holes`] moves it.
 #[allow(clippy::too_many_arguments)]
 pub fn export_mesh_lods_with_holes(
     hf: &Heightfield,
@@ -2175,6 +2232,7 @@ pub fn export_mesh_lods_with_holes(
     lods: u32,
     materials: &[MaterialLayer],
     holes: Option<&Heightfield>,
+    offset_m: [f64; 2],
 ) -> JdResult<MeshExportReport> {
     if !(1..=8).contains(&lods) {
         return Err(JdError::invalid("lods", "must be within 1..=8"));
@@ -2198,6 +2256,7 @@ pub fn export_mesh_lods_with_holes(
         target_triangles,
         materials,
         holes,
+        offset_m,
     )?;
     let grid = GridMesh::build_with(hf, extent_m, step, holes)?;
     let textured = texture && matches!(ext.as_deref(), None | Some("glb"));
@@ -2209,7 +2268,7 @@ pub fn export_mesh_lods_with_holes(
     let mut target = report.triangles;
     for i in 1..=lods {
         target = (target / 4).max(2);
-        let mesh = crate::decimate::decimate(&grid, extent_m, target)?;
+        let mut mesh = crate::decimate::decimate(&grid, extent_m, target)?;
         // Each level's normal map is written against its own triangles: a coarse level gets back
         // the relief its geometry dropped.
         let maps = textured
@@ -2223,6 +2282,7 @@ pub fn export_mesh_lods_with_holes(
                 )
             })
             .transpose()?;
+        mesh.shift(offset_m);
         let mut lod_path = path.with_file_name(format!("{stem}_lod{i}"));
         if let Some(e) = path.extension() {
             lod_path.set_extension(e);
@@ -2279,10 +2339,27 @@ mod tests {
             None,
         )
         .expect("fine");
-        let coarse = export_collision(&h, [320.0, 320.0], &dir.path().join("c.glb"), step, None)
-            .expect("collision");
+        let coarse = export_collision(
+            &h,
+            [320.0, 320.0],
+            &dir.path().join("c.glb"),
+            step,
+            None,
+            [0.0, 0.0],
+        )
+        .expect("collision");
         assert_eq!((fine.triangles, coarse.triangles), (32 * 32 * 2, 8 * 8 * 2));
-        assert!(export_collision(&h, [320.0, 320.0], &dir.path().join("z.glb"), 0, None).is_err());
+        assert!(
+            export_collision(
+                &h,
+                [320.0, 320.0],
+                &dir.path().join("z.glb"),
+                0,
+                None,
+                [0.0, 0.0]
+            )
+            .is_err()
+        );
         // The linear-time window agrees with the plain one, edges included.
         let line = [5.0, 3.0, 8.0, 1.0, 9.0, 4.0, 7.0];
         for r in 0..5 {
@@ -2496,13 +2573,32 @@ mod tests {
         );
         let dir = tempfile::tempdir().expect("tmp");
         let path = dir.path().join("holed.glb");
-        let r =
-            export_mesh_with_holes(&h, [160.0, 160.0], &path, 1, false, None, &[], Some(&holes))
-                .expect("glb");
+        let r = export_mesh_with_holes(
+            &h,
+            [160.0, 160.0],
+            &path,
+            1,
+            false,
+            None,
+            &[],
+            Some(&holes),
+            [0.0, 0.0],
+        )
+        .expect("glb");
         assert_eq!(r.triangles, 15 * 15 * 2 - 32);
         let obj = dir.path().join("holed.obj");
-        let r = export_mesh_with_holes(&h, [160.0, 160.0], &obj, 1, false, None, &[], Some(&holes))
-            .expect("obj");
+        let r = export_mesh_with_holes(
+            &h,
+            [160.0, 160.0],
+            &obj,
+            1,
+            false,
+            None,
+            &[],
+            Some(&holes),
+            [0.0, 0.0],
+        )
+        .expect("obj");
         assert_eq!(
             r.triangles,
             15 * 15 * 2 - 32,

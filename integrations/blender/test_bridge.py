@@ -112,7 +112,22 @@ for o in instances[:: max(1, len(instances) // 25)]:
         errors.append(abs((t.matrix_world @ loc).z - o.location.z))
 assert len(errors) >= 20 and max(errors) < 2.0, (len(errors), max(errors) if errors else None)
 
+# A region comes in at full resolution where it sits in the world: every one of its vertices is a
+# vertex of the whole terrain (256 px over 2 048 m: the region 512..1024 m is cells 64..127, plus
+# the neighbours' first row and column, 128, so regions side by side meet).
+binary = jenga_dunia_bridge.jd_binary("")
+imported, _, part_report = jenga_dunia_bridge.import_project(bpy.context, binary, project, "height", 0, False, "", 64.0, 1, caves=False, water=False, region=(512.0, 512.0, 1024.0, 1024.0))
+part = [o for o in imported if o.type == "MESH"]
+assert len(part) == 1 and part_report["vertices"] == 65 * 65, (len(part), part_report["vertices"])
+whole = {tuple(round(c, 2) for c in t.matrix_world @ v.co) for v in t.data.vertices}
+pv = [tuple(round(c, 2) for c in part[0].matrix_world @ v.co) for v in part[0].data.vertices]
+missing = [v for v in pv if v not in whole]
+assert not missing and min(v[0] for v in pv) == -508.0 and max(v[1] for v in pv) == 4.0, (len(missing), missing[:3], min(v[0] for v in pv))
+for o in imported:  # checked; out of the render below (it would sit untextured on the terrain)
+    bpy.data.objects.remove(o)
+
 summary = {
+    "region_vertices_on_terrain": len(pv),
     "terrain": t.name,
     "vertices": len(t.data.vertices),
     "dimensions_m": [round(dims.x, 1), round(dims.y, 1), round(dims.z, 1)],

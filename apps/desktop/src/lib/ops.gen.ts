@@ -1841,7 +1841,10 @@ a quarter of the previous level's triangles; the report lists them under `lods`.
 rises above the visible surface (a character may sink a little, never float). ≥ 1. */
   "collision"?: number | null;
   /** Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`
-from the south-west corner (Gaea's region builds); materials and holes are cut with it. */
+from the south-west corner (Gaea's region builds); materials and holes are cut with it.
+The mesh keeps the world's frame — every vertex where the whole-world mesh has it — and
+reaches one sample into its east and north neighbours, so regions exported side by side
+meet with no offsets to apply. */
   "region_m"?: [number, number, number, number] | null;
   /** A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
 left out of the mesh — cave and tunnel mouths, building footprints. */

@@ -5208,8 +5208,50 @@ pub mod graph {
             let m = r.result.expect("mesh");
             assert_eq!(
                 (m["vertices"].as_u64(), m["extent_m"].clone()),
-                (Some(400), serde_json::json!([200.0, 200.0]))
+                (Some(441), serde_json::json!([210.0, 210.0]))
             );
+            // Placed in the world's frame: region sample (0, 0) is world sample (10, 20), and its
+            // vertex is the whole-world mesh's — the GLB (x from −215 to −15: one sample into the
+            // eastern neighbour, so side-by-side regions meet) and the grid writers.
+            let glb = std::fs::read(dir.path().join("r.glb")).expect("glb");
+            let json_len = u32::from_le_bytes(glb[12..16].try_into().expect("len")) as usize;
+            let gltf: Value = serde_json::from_slice(&glb[20..20 + json_len]).expect("gltf");
+            let pos = &gltf["accessors"]
+                [gltf["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
+                    .as_u64()
+                    .expect("pos") as usize];
+            assert_eq!(
+                (pos["min"][0].as_f64(), pos["max"][0].as_f64()),
+                (Some(-215.0), Some(-15.0))
+            );
+            let verts = |name: &str, region: Option<[f64; 4]>| -> Vec<[f32; 3]> {
+                let mut params = serde_json::json!({ "path": dir.path().join(name), "step": 1 });
+                if let Some(r) = region {
+                    params["region_m"] = serde_json::json!(r);
+                }
+                assert_eq!(
+                    call(&reg, &ctx, "terrain.export_mesh", params).status,
+                    Status::Ok
+                );
+                std::fs::read_to_string(dir.path().join(name))
+                    .expect("obj")
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("v "))
+                    .map(|l| {
+                        let v: Vec<f32> = l
+                            .split_whitespace()
+                            .map(|c| c.parse().expect("f32"))
+                            .collect();
+                        [v[0], v[1], v[2]]
+                    })
+                    .collect()
+            };
+            let (whole, part) = (verts("w.obj", None), verts("p.obj", Some(region)));
+            assert_eq!(part[0], whole[20 * 64 + 10]);
+            assert_eq!(part[part.len() - 1], whole[40 * 64 + 30]);
+            // The eastern neighbour starts on this region's last column: the seam is shared.
+            let next = verts("n.obj", Some([300.0, 200.0, 500.0, 400.0]));
+            assert_eq!(next[0], part[20]);
             for bad in [
                 [300.0, 200.0, 100.0, 400.0],
                 [0.0, 0.0, 700.0, 10.0],
@@ -6484,6 +6526,9 @@ pub mod terrain {
         pub collision: Option<u32>,
         /// Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`
         /// from the south-west corner (Gaea's region builds); materials and holes are cut with it.
+        /// The mesh keeps the world's frame — every vertex where the whole-world mesh has it — and
+        /// reaches one sample into its east and north neighbours, so regions exported side by side
+        /// meet with no offsets to apply.
         #[serde(default)]
         pub region_m: Option<[f64; 4]>,
         /// A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
@@ -7985,19 +8030,33 @@ pub mod terrain {
                 }
                 let mut holes = p.holes.as_ref().map(|n| ctx.with_layer(n, |hf| Ok(hf.clone()))).transpose()?;
                 // A region: the height, its holes and the materials' masks cut to it; the mesh
-                // spans the region's metres.
+                // spans the region's metres, its vertices where the whole-world mesh has them (offset =
+                // the region's centre minus the world's: frame x east, z south), so a region drops in
+                // beside the rest of the world, the caves and the water in any DCC or engine.
                 let mut materials = materials;
                 let mut extent = extent;
+                let mut offset = [0.0, 0.0];
                 let region = match p.region_m {
                     Some(r) => {
                         let size = ctx.with_layer(&p.layer, |hf| Ok([hf.width(), hf.height()]))?;
                         let extent_full = extent;
-                        let [x0, y0, w, h] = region_cells(r, size, extent)?;
+                        // One sample further east and north (into the neighbour's first row, where
+                        // there is one): vertices sit at cell centres, so regions exported side by
+                        // side share that border row and meet, as the tiled export's tiles do.
+                        let mesh_cells = |size: [u32; 2]| -> JdResult<[u32; 4]> {
+                            let [x0, y0, w, h] = region_cells(r, size, extent_full)?;
+                            Ok([x0, y0, (w + 1).min(size[0] - x0), (h + 1).min(size[1] - y0)])
+                        };
+                        let [x0, y0, w, h] = mesh_cells(size)?;
                         let sp = [extent[0] / f64::from(size[0]), extent[1] / f64::from(size[1])];
                         extent = [f64::from(w) * sp[0], f64::from(h) * sp[1]];
+                        offset = [
+                            f64::from(x0) * sp[0] + extent[0] / 2.0 - extent_full[0] / 2.0,
+                            extent_full[1] / 2.0 - f64::from(y0) * sp[1] - extent[1] / 2.0,
+                        ];
                         // Each field cut by its own cells (a painted mask may be coarser than the height).
                         let cut = |f: jd_terrain::Heightfield| -> JdResult<jd_terrain::Heightfield> {
-                            let [x0, y0, w, h] = region_cells(r, [f.width(), f.height()], extent_full)?;
+                            let [x0, y0, w, h] = mesh_cells([f.width(), f.height()])?;
                             f.crop(x0, y0, w, h)
                         };
                         holes = holes.map(cut).transpose()?;
@@ -8019,15 +8078,15 @@ pub mod terrain {
                         ));
                     }
                     let mut report = match p.lods {
-                        Some(n) if n > 0 => jd_terrain::export_mesh_lods_with_holes(hf, extent, &path, step, p.texture, p.target_triangles, n, &materials, holes.as_ref()),
-                        _ => jd_terrain::export_mesh_with_holes(hf, extent, &path, step, p.texture, p.target_triangles, &materials, holes.as_ref()),
+                        Some(n) if n > 0 => jd_terrain::export_mesh_lods_with_holes(hf, extent, &path, step, p.texture, p.target_triangles, n, &materials, holes.as_ref(), offset),
+                        _ => jd_terrain::export_mesh_with_holes(hf, extent, &path, step, p.texture, p.target_triangles, &materials, holes.as_ref(), offset),
                     }?;
                     // Never finer than the main mesh: the vertex budget holds for it too.
                     if let Some(c) = p.collision.map(|c| c.max(step)) {
                         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("terrain");
                         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("glb");
                         let cpath = path.with_file_name(format!("{stem}_collision.{ext}"));
-                        report.collision = Some(Box::new(jd_terrain::export_collision(hf, extent, &cpath, c, holes.as_ref())?));
+                        report.collision = Some(Box::new(jd_terrain::export_collision(hf, extent, &cpath, c, holes.as_ref(), offset)?));
                     }
                     Ok(report)
                 })?;
