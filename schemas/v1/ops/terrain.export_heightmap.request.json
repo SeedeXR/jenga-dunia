@@ -9,6 +9,20 @@
       "type": "string",
       "default": "height"
     },
+    "region_m": {
+      "description": "Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`\nfrom the south-west corner (Gaea's region builds); a GeoTIFF's tie point moves with it.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "format": "double"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "default": null
+    },
     "path": {
       "description": "Output file; relative paths resolve against the project's `exports/` directory.",
       "type": "string"

@@ -5047,6 +5047,186 @@ pub mod graph {
         }
 
         #[test]
+        fn a_profile_carries_cliff_meshes_on_a_lowered_base_and_drops_stale_files() {
+            use crate::envelope::Status;
+            let reg = Registry::with_builtins();
+            let dir = tempfile::tempdir().expect("tmp");
+            let ctx = Context::default();
+            let world = jd_types::WorldSettings {
+                resolution_px: [65, 65],
+                extent_m: [64.0, 64.0],
+                tile_size: 64,
+                halo: 0,
+                ..Default::default()
+            };
+            let root = dir.path().join("c.jdproj");
+            call(
+                &reg,
+                &ctx,
+                "project.create",
+                serde_json::json!({ "path": root, "name": "C", "world": world }),
+            );
+            // A 40 m escarpment facing south across rows 31–33.
+            let mut hf = jd_terrain::Heightfield::new(65, 65, 64, 0).expect("hf");
+            hf.fill_with(|_, y| {
+                if y >= 33 {
+                    40.0
+                } else if y <= 31 {
+                    0.0
+                } else {
+                    20.0
+                }
+            });
+            ctx.set_layer_for(&ctx.project_root().expect("open"), "height", hf)
+                .expect("height");
+            let out = dir.path().join("p");
+            std::fs::create_dir_all(&out).expect("dir");
+            std::fs::write(out.join("roads.json"), "{}").expect("stale");
+            std::fs::write(
+                out.join("caves.json"),
+                r#"{"caves":[{"file":"cave_7.glb"}]}"#,
+            )
+            .expect("stale");
+            std::fs::write(out.join("cave_7.glb"), "").expect("stale");
+            std::fs::write(out.join("water.glb"), "").expect("hand-made: no water.json of ours");
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.export_profile",
+                serde_json::json!({ "profile": "unreal", "dir": out, "cliffs": { "overhang_m": 4.0 } }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            assert!(
+                out.join("cliffs.glb").exists()
+                    && !out.join("roads.json").exists()
+                    && !out.join("cave_7.glb").exists()
+                    && out.join("water.glb").exists()
+            );
+            let doc: Value =
+                serde_json::from_slice(&std::fs::read(out.join("cliffs.json")).expect("json"))
+                    .expect("parse");
+            assert_eq!(doc["lowered_samples"], 3 * 63);
+            assert!(doc["meshes"][0]["triangles"].as_u64() > Some(0));
+            assert!(
+                std::fs::read_to_string(out.join("README.md"))
+                    .expect("readme")
+                    .contains("## Cliffs")
+            );
+            // The written heightmap is the base: its range still spans the cliff, the lowered rows at the foot.
+            let res = r.result.expect("report");
+            assert!(
+                res["notes"].as_array().expect("notes").iter().any(|n| n
+                    .as_str()
+                    .is_some_and(|n| n.contains("189 samples lowered"))),
+                "{res}"
+            );
+            let bad = call(
+                &reg,
+                &ctx,
+                "terrain.export_profile",
+                serde_json::json!({ "profile": "unreal", "dir": out, "cliffs": { "min_slope_deg": 95.0 } }),
+            );
+            assert_eq!(bad.status, Status::Error);
+        }
+
+        #[test]
+        fn region_exports_cut_the_world_and_move_the_tie_point() {
+            use crate::envelope::Status;
+            let reg = Registry::with_builtins();
+            let dir = tempfile::tempdir().expect("tmp");
+            let ctx = Context::default();
+            // 64 cells of 10 m; the region 100..300 m east, 200..400 m north is cells 10..30, 20..40.
+            let world = jd_types::WorldSettings {
+                resolution_px: [64, 64],
+                extent_m: [640.0, 640.0],
+                tile_size: 64,
+                halo: 0,
+                origin: [5000.0, 7000.0],
+                ..Default::default()
+            };
+            call(
+                &reg,
+                &ctx,
+                "project.create",
+                serde_json::json!({ "path": dir.path().join("r.jdproj"), "name": "R", "world": world }),
+            );
+            call(&reg, &ctx, "graph.evaluate", serde_json::json!({}));
+            // A region on cell edges stays on them whatever the float spacing (1/3 m cells here).
+            assert_eq!(
+                crate::ops::terrain::region_cells(
+                    [0.0, 0.0, 100.0, 100.0],
+                    [3000, 3000],
+                    [1000.0, 1000.0]
+                )
+                .expect("cells"),
+                [0, 0, 300, 300]
+            );
+            let region = [100.0, 200.0, 300.0, 400.0];
+            let asc = dir.path().join("r.asc");
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.export_heightmap",
+                serde_json::json!({ "path": asc, "format": "asc", "region_m": region }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            assert_eq!(
+                r.result.as_ref().expect("report")["size_px"],
+                serde_json::json!([20, 20])
+            );
+            let text = std::fs::read_to_string(&asc).expect("asc");
+            let header = |k: &str| {
+                text.lines()
+                    .find(|l| l.starts_with(k))
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .expect(k)
+            };
+            assert_eq!(
+                (header("xllcorner"), header("yllcorner"), header("cellsize")),
+                (5100.0, 7200.0, 10.0)
+            );
+            // The first data row is the region's north row (y = 39): its first value is cell (10, 39).
+            let want = ctx
+                .with_layer("height", |hf| Ok(hf.get(10, 39)))
+                .expect("height");
+            let first: f32 = text
+                .lines()
+                .nth(6)
+                .and_then(|l| l.split_whitespace().next())
+                .and_then(|v| v.parse().ok())
+                .expect("row");
+            assert!((first - want).abs() < 1e-3, "{first} vs {want}");
+            // The mesh spans the region's 200 m, every sample a vertex.
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.export_mesh",
+                serde_json::json!({ "path": dir.path().join("r.glb"), "step": 1, "region_m": region }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            let m = r.result.expect("mesh");
+            assert_eq!(
+                (m["vertices"].as_u64(), m["extent_m"].clone()),
+                (Some(400), serde_json::json!([200.0, 200.0]))
+            );
+            for bad in [
+                [300.0, 200.0, 100.0, 400.0],
+                [0.0, 0.0, 700.0, 10.0],
+                [0.0, 0.0, 5.0, 5.0],
+            ] {
+                let r = reg.invoke(
+                    &ctx,
+                    Request::new(
+                        "terrain.export_mesh",
+                        serde_json::json!({ "path": dir.path().join("x.glb"), "region_m": bad }),
+                    ),
+                );
+                assert_eq!(r.status, Status::Error, "{bad:?}");
+            }
+        }
+
+        #[test]
         fn sample_rule_rows_and_engine_scatter_through_the_registry() {
             use crate::envelope::Status;
             let reg = Registry::with_builtins();
@@ -6090,6 +6270,10 @@ pub mod terrain {
         /// Layer name.
         #[serde(default = "default_layer")]
         pub layer: String,
+        /// Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`
+        /// from the south-west corner (Gaea's region builds); a GeoTIFF's tie point moves with it.
+        #[serde(default)]
+        pub region_m: Option<[f64; 4]>,
         /// Output file; relative paths resolve against the project's `exports/` directory.
         pub path: PathBuf,
         /// Encoding and conventions.
@@ -6139,6 +6323,18 @@ pub mod terrain {
         /// and a probe point.
         #[serde(default)]
         pub water: bool,
+        /// Carry the project's roads: every placed spline (`jd.terrain.spline@1`) as a ribbon
+        /// draped on the final terrain, `roads.fbx` (Unity) / `roads.glb` (Unreal) in the terrain
+        /// frame, with `roads.json` (the lines, their widths and a probe point).
+        #[serde(default)]
+        pub roads: bool,
+        /// Mesh the cliffs: faces at least `min_slope_deg` steep as `cliffs.fbx` / `cliffs.glb`,
+        /// subdivided and pushed out over their foot by up to `overhang_m` — overhangs a heightfield
+        /// cannot hold — with `cliffs.json`. The heightmap written becomes the base heightfield
+        /// (World Machine's): under the pushed faces it drops to their foot, so the landscape stays
+        /// inside the rock. Unset = no cliff meshes.
+        #[serde(default)]
+        pub cliffs: Option<jd_terrain::CliffParams>,
         /// Navigation: where water, holes or paint block the way (a walkable node's `blocked`
         /// layer) as boxes in `nav.json`, with the slope limit — the Unity import places a
         /// NavMeshModifierVolume (Not Walkable) per box, the Unreal one a NavModifierVolume
@@ -6286,6 +6482,10 @@ pub mod terrain {
         /// rises above the visible surface (a character may sink a little, never float). ≥ 1.
         #[serde(default)]
         pub collision: Option<u32>,
+        /// Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`
+        /// from the south-west corner (Gaea's region builds); materials and holes are cut with it.
+        #[serde(default)]
+        pub region_m: Option<[f64; 4]>,
         /// A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
         /// left out of the mesh — cave and tunnel mouths, building footprints.
         #[serde(default)]
@@ -7099,6 +7299,47 @@ pub mod terrain {
         0.9
     }
 
+    /// The cells `[x0, y0, w, h]` a `region_m` rectangle (metres from the south-west corner) covers
+    /// on a `size`-sample field of `extent` metres — whole samples, at least 2 a side.
+    pub(crate) fn region_cells(
+        region: [f64; 4],
+        size: [u32; 2],
+        extent: [f64; 2],
+    ) -> JdResult<[u32; 4]> {
+        let [u0, v0, u1, v1] = region;
+        if !region.iter().all(|c| c.is_finite())
+            || !(0.0 <= u0 && u0 < u1 && u1 <= extent[0] && 0.0 <= v0 && v0 < v1 && v1 <= extent[1])
+        {
+            return Err(JdError::invalid(
+                "region_m",
+                format!(
+                    "[u0, v0, u1, v1] with 0 ≤ u0 < u1 ≤ {} and 0 ≤ v0 < v1 ≤ {}",
+                    extent[0], extent[1]
+                ),
+            ));
+        }
+        let (sx, sy) = (
+            extent[0] / f64::from(size[0]),
+            extent[1] / f64::from(size[1]),
+        );
+        // Snapped within 1e-9 of a sample: 100 m over 1/3 m cells is 300.00000000000006 samples.
+        let (x0, y0) = (
+            (u0 / sx + 1e-9).floor() as u32,
+            (v0 / sy + 1e-9).floor() as u32,
+        );
+        let (x1, y1) = (
+            ((u1 / sx - 1e-9).ceil() as u32).min(size[0]),
+            ((v1 / sy - 1e-9).ceil() as u32).min(size[1]),
+        );
+        if x1 < x0 + 2 || y1 < y0 + 2 {
+            return Err(JdError::invalid(
+                "region_m",
+                "the region must span at least 2 samples a side",
+            ));
+        }
+        Ok([x0, y0, x1 - x0, y1 - y0])
+    }
+
     /// Resolve the stack's mask layers into fields (cloned out: the layer lock is not re-entrant).
     /// A row's weight field: its mask layer, times its rule's bands on `height` when it has one.
     fn material_mask(
@@ -7742,8 +7983,34 @@ pub mod terrain {
                 if !materials.is_empty() && !matches!(path.extension().and_then(|e| e.to_str()), None | Some("glb")) {
                     warnings.push(Warning::new("W_EXPORT_LOSS", "`materials` are baked into GLB textures only; this format carries the base albedo (FBX) or no texture — export .glb or paint the layers in the engine from `terrain.export_profile`"));
                 }
-                let holes = p.holes.as_ref().map(|n| ctx.with_layer(n, |hf| Ok(hf.clone()))).transpose()?;
-                let report = ctx.with_layer(&p.layer, |hf| {
+                let mut holes = p.holes.as_ref().map(|n| ctx.with_layer(n, |hf| Ok(hf.clone()))).transpose()?;
+                // A region: the height, its holes and the materials' masks cut to it; the mesh
+                // spans the region's metres.
+                let mut materials = materials;
+                let mut extent = extent;
+                let region = match p.region_m {
+                    Some(r) => {
+                        let size = ctx.with_layer(&p.layer, |hf| Ok([hf.width(), hf.height()]))?;
+                        let extent_full = extent;
+                        let [x0, y0, w, h] = region_cells(r, size, extent)?;
+                        let sp = [extent[0] / f64::from(size[0]), extent[1] / f64::from(size[1])];
+                        extent = [f64::from(w) * sp[0], f64::from(h) * sp[1]];
+                        // Each field cut by its own cells (a painted mask may be coarser than the height).
+                        let cut = |f: jd_terrain::Heightfield| -> JdResult<jd_terrain::Heightfield> {
+                            let [x0, y0, w, h] = region_cells(r, [f.width(), f.height()], extent_full)?;
+                            f.crop(x0, y0, w, h)
+                        };
+                        holes = holes.map(cut).transpose()?;
+                        for m in &mut materials {
+                            m.mask = m.mask.take().map(cut).transpose()?;
+                        }
+                        Some([x0, y0, w, h])
+                    }
+                    None => None,
+                };
+                let report = ctx.with_layer(&p.layer, |full| {
+                    let cut = region.map(|[x0, y0, w, h]| full.crop(x0, y0, w, h)).transpose()?;
+                    let hf = cut.as_ref().unwrap_or(full);
                     let step = p.step.unwrap_or_else(|| jd_terrain::auto_step(hf.width(), hf.height(), p.max_vertices));
                     if p.step.is_none() && step > 1 {
                         warnings.push(Warning::new(
@@ -7773,6 +8040,22 @@ pub mod terrain {
             "Write a Unity or Unreal terrain import set: heightmap in the engine's encoding and row order, one 8-bit weightmap per mask layer, and a README with the computed Terrain Height / Z scale",
             Scope::Export,
             |ctx, p| {
+                // Cliffs first: they lower the heightmap that navigation, roads and every file describe.
+                let mut cliffs = match &p.cliffs {
+                    Some(cp) => {
+                        let extent = ctx.with_project(|proj| Ok(proj.doc.world.extent_m))?;
+                        let h = ctx.with_layer(&p.layer, |hf| Ok(hf.clone()))?;
+                        Some((cp.clone(), jd_terrain::cliff_mesh(&h, extent, cp)?))
+                    }
+                    None => None,
+                };
+                // The heightmap written: the layer, or the cliffs' base heightfield.
+                let written = |cliffs: &Option<(jd_terrain::CliffParams, Option<jd_terrain::Cliffs>)>| -> JdResult<jd_terrain::Heightfield> {
+                    match cliffs {
+                        Some((_, Some(c))) => Ok(c.base.clone()),
+                        _ => ctx.with_layer(&p.layer, |hf| Ok(hf.clone())),
+                    }
+                };
                 // Navigation is settled before anything is written (its layer, its box count).
                 // Per file to write: (folder under `dir`, its extent, its boxes) — one for the whole
                 // world, or one per tile in that tile's own frame.
@@ -7782,7 +8065,7 @@ pub mod terrain {
                             return Err(JdError::invalid("nav", "max_slope_deg within (0, 90], pad_m ≥ 0"));
                         }
                         let extent = ctx.with_project(|proj| Ok(proj.doc.world.extent_m))?;
-                        let height = ctx.with_layer(&p.layer, |hf| Ok(hf.clone()))?;
+                        let height = written(&cliffs)?;
                         let blocked = ctx.with_layer(&nav.blocked, |b| Ok(b.clone()))?;
                         let per = match p.tiles {
                             None => vec![(String::new(), extent, jd_terrain::blocked_boxes(&blocked, &height, extent, nav.pad_m)?)],
@@ -7811,7 +8094,7 @@ pub mod terrain {
                     None => None,
                 };
                 let dir = if p.dir.is_absolute() { p.dir.clone() } else { ctx.with_project(|proj| Ok(proj.root().join("exports").join(&p.dir)))? };
-                let height = ctx.with_layer(&p.layer, |hf| Ok(hf.clone()))?;
+                let height = written(&cliffs)?;
                 let mut masks = Vec::new();
                 for name in &p.masks {
                     masks.push((name.clone(), ctx.with_layer(name, |hf| Ok(hf.clone()))?));
@@ -7876,10 +8159,97 @@ pub mod terrain {
                         }
                     }
                 }
+                // Road and cliff meshes are made before anything is written: a spline that cannot be
+                // meshed is skipped with a note, never a half-written folder.
+                let mut overlays: Vec<(&str, jd_terrain::mesh::GridMesh, serde_json::Value, String)> = Vec::new();
+                let mut overlay_notes = Vec::new();
+                if p.roads {
+                    // A bypassed spline does not carve the terrain, so it has no road; a spline whose
+                    // params do not read is skipped with a note.
+                    let lines: Vec<(serde_json::Value, Result<jd_terrain::SplineParams, String>)> = ctx.with_project(|proj| {
+                        let mut nodes: Vec<_> = proj.graph.nodes.iter().filter(|(_, n)| n.kind.0.starts_with("jd.terrain.spline@") && !n.bypass).collect();
+                        nodes.sort_by_key(|(id, _)| serde_json::to_string(id).unwrap_or_default());
+                        Ok(nodes
+                            .into_iter()
+                            .map(|(id, n)| (serde_json::json!(id), serde_json::from_value(Value::Object(jd_graph::model::resolve_keys(&n.params, proj.graph.time))).map_err(|e| e.to_string())))
+                            .collect())
+                    })?;
+                    let found = lines.len();
+                    // 5 cm above the ground: never in it, never visibly floating.
+                    const LIFT_M: f32 = 0.05;
+                    let mut mesh = jd_terrain::mesh::GridMesh::default();
+                    let mut listed = Vec::new();
+                    for (id, sp) in &lines {
+                        let sp = match sp {
+                            Ok(sp) => sp,
+                            Err(e) => {
+                                overlay_notes.push(format!("road {id} skipped: its params do not read ({e})"));
+                                continue;
+                            }
+                        };
+                        // Roads are road beds: a `cut` (canal, river bed) or `raise` (dyke) is not one.
+                        if sp.mode != jd_terrain::SplineMode::Flatten || sp.points.len() < 2 {
+                            continue;
+                        }
+                        match jd_terrain::road_ribbon(&height, extent, &sp.points, sp.width_m, LIFT_M) {
+                            Ok((r, folded)) => {
+                                if folded > 0 {
+                                    overlay_notes.push(format!("road {id}: {folded} triangle(s) fold over on a turn tighter than half its {} m width — widen the turn", sp.width_m));
+                                }
+                                jd_terrain::append_mesh(&mut mesh, &r);
+                                listed.push(serde_json::json!({ "node": id, "mode": sp.mode, "width_m": sp.width_m, "points": sp.points }));
+                            }
+                            Err(e) => overlay_notes.push(format!("road {id} skipped: {}", e.message)),
+                        }
+                    }
+                    if listed.is_empty() {
+                        overlay_notes.push(if found == 0 { "roads: the graph has no spline (jd.terrain.spline@1) to mesh".to_owned() } else { format!("roads: none of the {found} spline(s) is a placed `flatten` road that meshes") });
+                    } else {
+                        let n = listed.len();
+                        // The probe: the first road's first point on its centre line (vertex 2 of 5 across).
+                        let probe = [mesh.positions[6] + extent[0] as f32 / 2.0, extent[1] as f32 / 2.0 - mesh.positions[8], mesh.positions[7]];
+                        overlays.push(("roads", mesh, serde_json::json!({ "lift_m": LIFT_M, "roads": listed, "probe": probe }), format!("{n} road(s), draped {LIFT_M} m above the terrain,")));
+                    }
+                }
+                if let Some((cp, made)) = cliffs.take() {
+                    match made {
+                        Some(c) => {
+                            let doc = serde_json::json!({ "min_slope_deg": cp.min_slope_deg, "overhang_m": cp.overhang_m, "subdivide": c.subdivide, "lowered_samples": c.lowered });
+                            let note = format!("cliffs ≥ {}° ({} samples lowered in the base heightfield, overhangs up to {} m)", cp.min_slope_deg, c.lowered, cp.overhang_m);
+                            overlays.push(("cliffs", c.mesh, doc, note));
+                        }
+                        None => overlay_notes.push(format!("cliffs: no face is {}° or steeper", cp.min_slope_deg)),
+                    }
+                }
                 let mut report = match p.tiles {
                     Some(n) => jd_terrain::export_profile_tiled(p.profile, &height, &refs, &stack, &dir, p.range_m, Some(&geo), extent, n, holes.as_ref(), p.shared_edges)?,
                     None => jd_terrain::export_profile_with_holes(p.profile, &height, &refs, &stack, &dir, p.range_m, Some(&geo), holes.as_ref())?,
                 };
+                // The optional files an earlier profile export left that this one may not rewrite:
+                // importers place what they find, so a road removed from the graph must not come
+                // back. Only what our sidecars name goes (a hand-made `water.glb` without our
+                // `water.json` stays); this export writes its own after.
+                let mut stale: Vec<std::path::PathBuf> = Vec::new();
+                for (sidecar, also) in [("roads.json", &["roads.fbx", "roads.glb"][..]), ("cliffs.json", &["cliffs.fbx", "cliffs.glb"]), ("water.json", &["water.fbx", "water.glb", "water_flow.png"]), ("caves.json", &[])] {
+                    let Ok(bytes) = std::fs::read(dir.join(sidecar)) else { continue };
+                    stale.push(dir.join(sidecar));
+                    stale.extend(also.iter().map(|f| dir.join(f)));
+                    // caves.json lists its cave files.
+                    if let Ok(doc) = serde_json::from_slice::<Value>(&bytes) {
+                        for c in doc["caves"].as_array().into_iter().flatten() {
+                            if let Some(f) = c["file"].as_str().filter(|f| !f.contains(['/', '\\'])) {
+                                stale.push(dir.join(f));
+                            }
+                        }
+                    }
+                }
+                stale.push(dir.join("nav.json"));
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    stale.extend(entries.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("tile_")).map(|e| e.path().join("nav.json")));
+                }
+                for f in stale {
+                    let _ = std::fs::remove_file(f);
+                }
                 if !caves.is_empty() {
                     let mut listed = Vec::new();
                     for (i, (mesh, entrances)) in caves.iter().enumerate() {
@@ -7917,6 +8287,46 @@ pub mod terrain {
                         jd_terrain::EngineProfile::Unreal => format!("{} cave mesh(es) as cave_<n>.glb: import them (Interchange) and place them as the README says; their mouths open through holes.png on the Visibility layer", caves.len()),
                     });
                 }
+                // Road and cliff meshes (made before anything was written): file, sidecar, README.
+                for (stem, mesh, extra, note) in &overlays {
+                    let name = match p.profile {
+                        jd_terrain::EngineProfile::Unity => format!("{stem}.fbx"),
+                        jd_terrain::EngineProfile::Unreal => format!("{stem}.glb"),
+                    };
+                    match p.profile {
+                        jd_terrain::EngineProfile::Unity => {
+                            jd_terrain::fbx::export_fbx_mesh(mesh, &dir.join(&name), stem, [0.36, 0.34, 0.32])?;
+                        }
+                        jd_terrain::EngineProfile::Unreal => {
+                            jd_terrain::mesh::write_glb_mesh_named(mesh, extent, &dir.join(&name), 1, None, stem)?;
+                        }
+                    }
+                    // The probe: a vertex in u east, v north, z — the importers check it lies on the placed mesh.
+                    let probe = [mesh.positions[0] + extent[0] as f32 / 2.0, extent[1] as f32 / 2.0 - mesh.positions[2], mesh.positions[1]];
+                    let (lo, hi) = mesh.bounds();
+                    let mut doc = serde_json::json!({
+                        "frame": "meshes: x = u − extent_x/2 (east), y = height, z = extent_y/2 − v (south), metres; probe: u east, v north from the south-west corner, z height",
+                        "extent_m": extent,
+                        "meshes": [{ "file": name, "triangles": mesh.indices.len() / 3, "bounds_min": lo, "bounds_max": hi }],
+                        "probe": probe,
+                    });
+                    if let (Some(d), Some(e)) = (doc.as_object_mut(), extra.as_object()) {
+                        d.extend(e.clone());
+                    }
+                    std::fs::write(dir.join(format!("{stem}.json")), serde_json::to_vec_pretty(&doc).map_err(|e| JdError::new(ErrorCode::E_INTERNAL, e.to_string()))?)?;
+                    report.files.extend([name.clone(), format!("{stem}.json")]);
+                    let readme = dir.join("README.md");
+                    let mut text = std::fs::read_to_string(&readme).unwrap_or_default();
+                    let title = if *stem == "roads" { "Roads" } else { "Cliffs" };
+                    let collider = if *stem == "cliffs" { "with a mesh collider (the rock is solid; the landscape under it is lowered)" } else { "no collider (the landscape under it carries one)" };
+                    text.push_str(&match p.profile {
+                        jd_terrain::EngineProfile::Unity => format!("\n## {title}\n\n`{name}` is in the terrain export's frame. The import script places it as the caves: **rotation Y = 180°, position = ({:.1}, 0, {:.1})**, {collider}. Checked headlessly: the probe point in `{stem}.json` lies on the placed mesh.\n", extent[0] / 2.0, extent[1] / 2.0),
+                        jd_terrain::EngineProfile::Unreal => format!("\n## {title}\n\nImport `{name}` (Interchange) and place it as the caves, at the **Landscape's location + ({:.0}, {:.0}, 0) cm** with no rotation and Z = 0.{}\n", extent[0] * 50.0, extent[1] * 50.0, if *stem == "cliffs" { " Use complex collision as simple: the landscape under the cliffs is lowered." } else { "" }),
+                    });
+                    std::fs::write(&readme, text)?;
+                    report.notes.push(format!("{note} as {name}: placed as the caves (the README)"));
+                }
+                report.notes.extend(overlay_notes);
                 if p.water
                     && let Some(water) = crate::ops::graph::build_water(ctx, &p.layer)?
                 {
@@ -8168,7 +8578,17 @@ pub mod terrain {
                     let w = &proj.doc.world;
                     Ok(jd_terrain::GeoRef { origin: w.origin, spacing: w.spacing_m(), crs: w.crs.clone() })
                 })?;
-                let report = ctx.with_layer(&p.layer, |hf| jd_terrain::export_heightmap_geo(hf, &path, &p.options, Some(&geo)))?;
+                let extent = ctx.with_project(|proj| Ok(proj.doc.world.extent_m))?;
+                let report = ctx.with_layer(&p.layer, |hf| match p.region_m {
+                    Some(r) => {
+                        let [x0, y0, w, h] = region_cells(r, [hf.width(), hf.height()], extent)?;
+                        // The layer's own cells (a layer may differ from the world's resolution).
+                        let sp = [extent[0] / f64::from(hf.width()), extent[1] / f64::from(hf.height())];
+                        let cut = jd_terrain::GeoRef { origin: [geo.origin[0] + f64::from(x0) * sp[0], geo.origin[1] + f64::from(y0) * sp[1]], spacing: sp, crs: geo.crs.clone() };
+                        jd_terrain::export_heightmap_geo(&hf.crop(x0, y0, w, h)?, &path, &p.options, Some(&cut))
+                    }
+                    None => jd_terrain::export_heightmap_geo(hf, &path, &p.options, Some(&geo)),
+                })?;
                 let mut warnings = Vec::new();
                 if report.quantisation_step_m > 0.0 {
                     warnings.push(

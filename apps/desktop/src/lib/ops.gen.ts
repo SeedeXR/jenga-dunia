@@ -1782,6 +1782,9 @@ export type HeightmapFormat = "exr" | "png16" | "raw_r16" | "raw_r32" | "tiff32"
 export type TerrainExportHeightmapRequest = {
   /** Layer name. */
   "layer"?: string;
+  /** Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`
+from the south-west corner (Gaea's region builds); a GeoTIFF's tie point moves with it. */
+  "region_m"?: [number, number, number, number] | null;
   /** Output file; relative paths resolve against the project's `exports/` directory. */
   "path": string;
   /** Encoding. */
@@ -1837,6 +1840,9 @@ a quarter of the previous level's triangles; the report lists them under `lods`.
 (`<stem>_collision.<ext>`), its heights the lowest within that many samples, so it never
 rises above the visible surface (a character may sink a little, never float). ≥ 1. */
   "collision"?: number | null;
+  /** Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`
+from the south-west corner (Gaea's region builds); materials and holes are cut with it. */
+  "region_m"?: [number, number, number, number] | null;
   /** A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are
 left out of the mesh — cave and tunnel mouths, building footprints. */
   "holes"?: string | null;
@@ -1886,6 +1892,14 @@ quarter of the previous level's triangles. */
 
 export type EngineProfile = "unity" | "unreal";
 
+export type CliffParams = {
+  /** Faces at least this steep become cliff meshes, degrees (0, 90). */
+  "min_slope_deg"?: number;
+  /** How far a face's cap juts out over its foot at most, metres (never more than half the face's
+height); 0 meshes the faces without overhangs. */
+  "overhang_m"?: number;
+};
+
 export type NavExport = {
   /** The blocked layer (cells ≥ 0.5 are off-limits). */
   "blocked": string;
@@ -1927,6 +1941,16 @@ on the terrain plus each waterfall's sheet, as `water.fbx` (Unity) / `water.glb`
 (Unreal) in the terrain frame, and `water.json` listing the file, its bounds, the falls
 and a probe point. */
   "water"?: boolean;
+  /** Carry the project's roads: every placed spline (`jd.terrain.spline@1`) as a ribbon
+draped on the final terrain, `roads.fbx` (Unity) / `roads.glb` (Unreal) in the terrain
+frame, with `roads.json` (the lines, their widths and a probe point). */
+  "roads"?: boolean;
+  /** Mesh the cliffs: faces at least `min_slope_deg` steep as `cliffs.fbx` / `cliffs.glb`,
+subdivided and pushed out over their foot by up to `overhang_m` — overhangs a heightfield
+cannot hold — with `cliffs.json`. The heightmap written becomes the base heightfield
+(World Machine's): under the pushed faces it drops to their foot, so the landscape stays
+inside the rock. Unset = no cliff meshes. */
+  "cliffs"?: CliffParams | null;
   /** Navigation: where water, holes or paint block the way (a walkable node's `blocked`
 layer) as boxes in `nav.json`, with the slope limit — the Unity import places a
 NavMeshModifierVolume (Not Walkable) per box, the Unreal one a NavModifierVolume

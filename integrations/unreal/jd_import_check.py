@@ -150,11 +150,12 @@ try:
         # our glTF axes (from the bounds caves.json / water.json record in the export frame), so the
         # README's placement is measured.
         cave_ok = True
-        for sidecar, key, dest in (("caves.json", "caves", "/Game/JengaDunia/Caves"), ("water.json", "meshes", "/Game/JengaDunia/Water")):
+        for sidecar, key, dest in (("caves.json", "caves", "/Game/JengaDunia/Caves"), ("water.json", "meshes", "/Game/JengaDunia/Water"),
+                                   ("roads.json", "meshes", "/Game/JengaDunia/Roads"), ("cliffs.json", "meshes", "/Game/JengaDunia/Cliffs")):
             path = os.path.join(profile, sidecar)
             if not os.path.exists(path):
                 continue
-            rows = report.setdefault("water" if key == "meshes" else "caves", [])
+            rows = report.setdefault(os.path.splitext(sidecar)[0], [])
             for c in json.load(open(path))[key]:
                 name = "SM_" + re.sub(r"[^A-Za-z0-9_]", "_", os.path.splitext(c["file"])[0])
                 paths = import_file(os.path.join(profile, c["file"]), dest, name)

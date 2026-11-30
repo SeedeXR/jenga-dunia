@@ -24,9 +24,9 @@ checks while the gates run.
 | G8 | Heal 8-bit banding | done: jd.filter.heal@1 (gentle ground) |
 | G10 | Palette from a photo | done: textures.palette (+ height-band rows) |
 | G4 | Glaciers | done: jd.erosion.glacier@1 SIA on ≤128² + Hallet erosion |
-| G13 | Road / path meshes | todo |
-| G12 | Region builds | todo |
-| G2 | Overhangs and cliff meshes | todo |
+| G13 | Road / path meshes | done: roads.fbx/glb ribbons + roads.json, both engines; top-of-cell heights |
+| G12 | Region builds | done: region_m on export_heightmap / export_mesh (tie point moves) |
+| G2 | Overhangs and cliff meshes | done: cliffs.fbx/glb, base heightfield lowered, Unity 0 under |
 
 ## Log
 - 2026-11-30 F1–F4 pushed (02e7792). Unity NavMesh.CreateSettings returns a copy: the slope must be
@@ -36,3 +36,8 @@ checks while the gates run.
 - 2026-11-30 G4: A = 2.4e-24 Pa⁻³ s⁻¹ (75 MPa⁻³ a⁻¹, Cuffey & Paterson 2010 via citing papers);
   gradient 0.007 and Hallet K 1e-4 INFERRED. Full-res SIA impossible (dt 0.0015 yr at 4 m), so a
   ≤128² coarse grid. Hills 32–462 m: ELA 300 → ice field; ELA 420 → tiny caps (physical).
+- Stale optional files in export folders: fixed, the profile export removes the ones it does not write.
+- G13/G2: bilinear heights sink under an engine landscape (Unity triangulates cells): read the
+  higher of the two diagonal splits (roads −0.10 → −0.006 m; cliffs 813 → 0 vertices under).
+  Engine profiles are corner-aligned (Unity 2ⁿ+1, Unreal extent/(size−1)); GLB terrain mesh is
+  cell-centred — do not mix them.

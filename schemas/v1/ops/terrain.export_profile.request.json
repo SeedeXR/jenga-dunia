@@ -80,6 +80,23 @@
       "type": "boolean",
       "default": false
     },
+    "roads": {
+      "description": "Carry the project's roads: every placed spline (`jd.terrain.spline@1`) as a ribbon\ndraped on the final terrain, `roads.fbx` (Unity) / `roads.glb` (Unreal) in the terrain\nframe, with `roads.json` (the lines, their widths and a probe point).",
+      "type": "boolean",
+      "default": false
+    },
+    "cliffs": {
+      "description": "Mesh the cliffs: faces at least `min_slope_deg` steep as `cliffs.fbx` / `cliffs.glb`,\nsubdivided and pushed out over their foot by up to `overhang_m` — overhangs a heightfield\ncannot hold — with `cliffs.json`. The heightmap written becomes the base heightfield\n(World Machine's): under the pushed faces it drops to their foot, so the landscape stays\ninside the rock. Unset = no cliff meshes.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CliffParams"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "nav": {
       "description": "Navigation: where water, holes or paint block the way (a walkable node's `blocked`\nlayer) as boxes in `nav.json`, with the slope limit — the Unity import places a\nNavMeshModifierVolume (Not Walkable) per box, the Unreal one a NavModifierVolume\n(NavArea_Null).",
       "anyOf": [
@@ -428,6 +445,25 @@
           "type": "number",
           "format": "float",
           "default": 5.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "CliffParams": {
+      "description": "Cliff mesh settings.",
+      "type": "object",
+      "properties": {
+        "min_slope_deg": {
+          "description": "Faces at least this steep become cliff meshes, degrees (0, 90).",
+          "type": "number",
+          "format": "float",
+          "default": 60.0
+        },
+        "overhang_m": {
+          "description": "How far a face's cap juts out over its foot at most, metres (never more than half the face's\nheight); 0 meshes the faces without overhangs.",
+          "type": "number",
+          "format": "float",
+          "default": 4.0
         }
       },
       "additionalProperties": false

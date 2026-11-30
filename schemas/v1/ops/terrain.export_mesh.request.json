@@ -73,6 +73,20 @@
       "minimum": 0,
       "default": null
     },
+    "region_m": {
+      "description": "Export only this rectangle of the world at full resolution, metres `[u0, v0, u1, v1]`\nfrom the south-west corner (Gaea's region builds); materials and holes are cut with it.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "format": "double"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "default": null
+    },
     "holes": {
       "description": "A 0..1 layer (a painted mask, a class mask) whose cells ≥ 0.5 are holes: their quads are\nleft out of the mesh — cave and tunnel mouths, building footprints.",
       "type": [

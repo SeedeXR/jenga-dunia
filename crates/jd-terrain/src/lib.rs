@@ -9,6 +9,7 @@ pub mod aeolian;
 pub mod bathymetry;
 pub mod cavegen;
 pub mod caves;
+pub mod cliffs;
 pub mod climate;
 pub mod coastal;
 pub mod debris;
@@ -35,6 +36,7 @@ pub mod ocean;
 pub mod preview;
 pub mod profiles;
 pub mod rain;
+pub mod roads;
 pub mod rocks;
 pub mod scatter;
 pub mod sculpt;
@@ -67,6 +69,7 @@ pub use caves::{
     SpeleothemKind, SpeleothemParams, append_mesh, auto_voxel_for, auto_voxel_m, cave_mesh,
     cave_plan, entrance_holes, place_speleothems, speleothem_mesh, wall_area_m2,
 };
+pub use cliffs::{CliffParams, Cliffs, cliff_mesh};
 pub use climate::{SnowParams, snow_cover};
 pub use coastal::{CoastalParams, coastal_erode, coastal_erode_budget, coastal_erode_with};
 pub use debris::{DebrisParams, DebrisResult, rockfall};
@@ -116,6 +119,7 @@ pub use profiles::{
     export_profile_tiled, export_profile_with, export_profile_with_holes, tile_of,
 };
 pub use rain::{RainParams, orographic_rain};
+pub use roads::road_ribbon;
 pub use rocks::{RockParams, rock_mesh};
 pub use scatter::{
     ScatterParams, ScatterPoint, exclude_near, parse_points_csv, read_points_csv, scatter_points,

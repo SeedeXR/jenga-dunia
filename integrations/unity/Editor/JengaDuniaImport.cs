@@ -27,9 +27,10 @@ namespace JengaDunia
         [Serializable] class CaveEntrance { public float u, v, z; public string kind; public bool underwater; }
         [Serializable] class CaveList { public CaveEntrance[] entrances; }
         [Serializable] class WaterDoc { public float[] probe; public string[] layers; }
+        [Serializable] class OverlayDoc { public float[] probe; public float lift_m; }
         [Serializable] class Report
         {
-            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m; public int[] water_flow_px; public float[] water_flow_at_probe;
+            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m; public int[] water_flow_px; public float[] water_flow_at_probe; public int road_triangles, cliff_triangles, cliff_vertices_under_terrain; public float road_probe_dist_m, road_ground_gap_m, cliff_probe_dist_m;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
         }
 
@@ -541,7 +542,54 @@ namespace JengaDunia
                         }
                     }
                 }
-                if (caveRoots.Count > 0 || water != null) UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");
+                // roads.fbx and cliffs.fbx: placed as the water (the terrain frame); each sidecar's
+                // probe (u east, v north, z) must lie on the placed mesh. Roads also check the ground:
+                // the probe stands lift_m above the terrain the engine built (same sample grid).
+                // Cliffs get mesh colliders and must hide the terrain: no vertex below it.
+                var overlays = 0;
+                foreach (var stem in new[] { "roads", "cliffs" })
+                {
+                    var fbx = Path.Combine(dir, stem + ".fbx");
+                    if (!File.Exists(fbx)) continue;
+                    var dst = "Assets/JengaDunia/" + stem + ".fbx";
+                    File.Copy(fbx, dst, true);
+                    AssetDatabase.ImportAsset(dst, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                    var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(dst) ?? throw new Exception("Unity made no model from " + dst);
+                    var placed = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                    placed.transform.SetPositionAndRotation(new Vector3(ex / 2, 0, ez / 2), Quaternion.Euler(0, 180, 0));
+                    overlays++;
+                    var tris = 0; var under = 0;
+                    foreach (var mf in placed.GetComponentsInChildren<MeshFilter>())
+                    {
+                        tris += mf.sharedMesh.triangles.Length / 3;
+                        if (stem != "cliffs") continue;
+                        mf.gameObject.AddComponent<MeshCollider>().sharedMesh = mf.sharedMesh;
+                        foreach (var v in mf.sharedMesh.vertices)
+                        {
+                            var wp = mf.transform.TransformPoint(v);
+                            if (wp.y < terrain.SampleHeight(wp) + side.range_m[0] - 0.05f) under++;
+                        }
+                    }
+                    var doc = JsonUtility.FromJson<OverlayDoc>(File.ReadAllText(Path.Combine(dir, stem + ".json")));
+                    var p = new Vector3(doc.probe[0], doc.probe[2], doc.probe[1]);
+                    var best = float.MaxValue;
+                    foreach (var mf in placed.GetComponentsInChildren<MeshFilter>())
+                        foreach (var v in mf.sharedMesh.vertices) best = Math.Min(best, (mf.transform.TransformPoint(v) - p).sqrMagnitude);
+                    var dist = Mathf.Sqrt(best);
+                    if (dist > 0.5f) throw new Exception($"{stem}: the probe point is {dist:F2} m from the placed mesh: the placement is wrong");
+                    if (stem == "roads")
+                    {
+                        report.road_triangles = tris; report.road_probe_dist_m = dist;
+                        report.road_ground_gap_m = p.y - doc.lift_m - (terrain.SampleHeight(p) + side.range_m[0]);
+                        if (report.road_ground_gap_m < -0.02f || report.road_ground_gap_m > 0.3f) throw new Exception($"roads: the probe is {report.road_ground_gap_m:F3} m off the terrain under it: the ribbon samples another grid");
+                    }
+                    else
+                    {
+                        report.cliff_triangles = tris; report.cliff_probe_dist_m = dist; report.cliff_vertices_under_terrain = under;
+                        if (under > 0) throw new Exception($"cliffs: {under} vertices lie under the terrain, which would show through");
+                    }
+                }
+                if (caveRoots.Count > 0 || water != null || overlays > 0) UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");
                 report.terrain_size = new[] { data.size.x, data.size.y, data.size.z };
                 report.sampled_height_min_max = new[] { mn, mx };
                 report.heightmap_resolution = data.heightmapResolution;
