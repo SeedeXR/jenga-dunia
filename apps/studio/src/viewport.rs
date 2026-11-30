@@ -452,7 +452,8 @@ struct U {
 @group(0) @binding(13) var detail_n1: texture_2d<f32>;
 @group(0) @binding(14) var detail_n2: texture_2d<f32>;
 @group(0) @binding(15) var detail_n3: texture_2d<f32>;
-@group(0) @binding(16) var tile_samp: sampler;
+@group(0) @binding(16) var multiply_map: texture_2d<f32>;
+@group(0) @binding(17) var tile_samp: sampler;
 
 // Anti-tiling (the material rows' `tiling`). Value noise for slow variation.
 fn hash21(p: vec2<f32>) -> f32 {
@@ -617,22 +618,24 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         var nm = vec3<f32>(0.5, 0.5, 1.0);
         if (u.detail_u.x > 0.0) {
             let w = textureSample(detail_weights, samp, i.uv);
+            // The tiles replace the baked colour, so they take its tint and wetness back.
+            let tint = textureSample(multiply_map, samp, i.uv).rgb;
             let r0 = i.uv * vec2<f32>(u.detail_u.x, u.detail_v.x);
-            albedo = mix(albedo, macro_var(tile_sample(detail_a0, r0, i.world, flat_n, u.detail_detile.x, u.detail_cliff.x).rgb, i.world, u.detail_macro.x, u.detail_macro_m.x), w.r);
+            albedo = mix(albedo, tint * macro_var(tile_sample(detail_a0, r0, i.world, flat_n, u.detail_detile.x, u.detail_cliff.x).rgb, i.world, u.detail_macro.x, u.detail_macro_m.x), w.r);
             nm = mix(nm, tile_sample(detail_n0, r0, i.world, flat_n, u.detail_detile.x, 0.0).xyz, w.r);
             if (u.detail_u.y > 0.0) {
                 let r1 = i.uv * vec2<f32>(u.detail_u.y, u.detail_v.y);
-                albedo = mix(albedo, macro_var(tile_sample(detail_a1, r1, i.world, flat_n, u.detail_detile.y, u.detail_cliff.y).rgb, i.world, u.detail_macro.y, u.detail_macro_m.y), w.g);
+                albedo = mix(albedo, tint * macro_var(tile_sample(detail_a1, r1, i.world, flat_n, u.detail_detile.y, u.detail_cliff.y).rgb, i.world, u.detail_macro.y, u.detail_macro_m.y), w.g);
                 nm = mix(nm, tile_sample(detail_n1, r1, i.world, flat_n, u.detail_detile.y, 0.0).xyz, w.g);
             }
             if (u.detail_u.z > 0.0) {
                 let r2 = i.uv * vec2<f32>(u.detail_u.z, u.detail_v.z);
-                albedo = mix(albedo, macro_var(tile_sample(detail_a2, r2, i.world, flat_n, u.detail_detile.z, u.detail_cliff.z).rgb, i.world, u.detail_macro.z, u.detail_macro_m.z), w.b);
+                albedo = mix(albedo, tint * macro_var(tile_sample(detail_a2, r2, i.world, flat_n, u.detail_detile.z, u.detail_cliff.z).rgb, i.world, u.detail_macro.z, u.detail_macro_m.z), w.b);
                 nm = mix(nm, tile_sample(detail_n2, r2, i.world, flat_n, u.detail_detile.z, 0.0).xyz, w.b);
             }
             if (u.detail_u.w > 0.0) {
                 let r3 = i.uv * vec2<f32>(u.detail_u.w, u.detail_v.w);
-                albedo = mix(albedo, macro_var(tile_sample(detail_a3, r3, i.world, flat_n, u.detail_detile.w, u.detail_cliff.w).rgb, i.world, u.detail_macro.w, u.detail_macro_m.w), w.a);
+                albedo = mix(albedo, tint * macro_var(tile_sample(detail_a3, r3, i.world, flat_n, u.detail_detile.w, u.detail_cliff.w).rgb, i.world, u.detail_macro.w, u.detail_macro_m.w), w.a);
                 nm = mix(nm, tile_sample(detail_n3, r3, i.world, flat_n, u.detail_detile.w, 0.0).xyz, w.a);
             }
         }
@@ -1109,6 +1112,8 @@ pub struct Maps {
     pub details: Vec<Detail>,
     /// Their masks in R, G, B, A at the maps' size: each tile's weight.
     pub detail_weights: Option<Image>,
+    /// The multiply layers' product (sRGB, white = none) that tints the tiles.
+    pub multiply: Option<Image>,
 }
 
 /// A material layer's tileable detail (`terrain.textures` `details[]`).
@@ -1157,7 +1162,7 @@ struct Gpu {
     samples: u32,
     /// Textures bound in slots 2–6 (a 1 × 1 stand-in where nothing is loaded).
     /// Bindings 2–15: the maps (2–5), the sky (6), the detail weights and tiles (7–15).
-    textures: [wgpu::TextureView; 14],
+    textures: [wgpu::TextureView; 15],
     bind_group: wgpu::BindGroup,
     post: PostGpu,
 }
@@ -3164,8 +3169,9 @@ fn stand_in(rs: &RenderState, srgb: bool) -> wgpu::TextureView {
     upload_image(rs, &img, srgb, false)
 }
 
-/// The maps' views for bindings 2–5 and 7–15: albedo, normal, roughness, emissive, then the
-/// detail weights, the four tiles' albedos and their four normals (stand-ins where absent).
+/// The maps' views for bindings 2–5 and 7–16: albedo, normal, roughness, emissive, then the
+/// detail weights, the four tiles' albedos, their four normals and the multiply map (stand-ins
+/// where absent).
 fn maps_views(rs: &RenderState, maps: Option<&Maps>) -> Vec<wgpu::TextureView> {
     let img = |i: Option<&Image>, srgb| {
         i.map_or_else(|| stand_in(rs, srgb), |i| upload_image(rs, i, srgb, true))
@@ -3180,7 +3186,20 @@ fn maps_views(rs: &RenderState, maps: Option<&Maps>) -> Vec<wgpu::TextureView> {
     ];
     v.extend((0..4).map(|k| img(tile(k).map(|d| &d.albedo), true)));
     v.extend((0..4).map(|k| img(tile(k).map(|d| &d.normal), false)));
+    v.push(
+        maps.and_then(|m| m.multiply.as_ref())
+            .map_or_else(|| white(rs), |i| upload_image(rs, i, true, true)),
+    );
     v
+}
+
+/// A 1×1 white texture: no tint.
+fn white(rs: &RenderState) -> wgpu::TextureView {
+    let img = Image {
+        size: [1, 1],
+        rgba: vec![255; 4],
+    };
+    upload_image(rs, &img, true, false)
 }
 
 fn bind_group(rs: &RenderState, gpu: &Gpu) -> wgpu::BindGroup {
@@ -3201,7 +3220,7 @@ fn bind_group(rs: &RenderState, gpu: &Gpu) -> wgpu::BindGroup {
         });
     }
     entries.push(wgpu::BindGroupEntry {
-        binding: 16,
+        binding: 17,
         resource: wgpu::BindingResource::Sampler(&gpu.tile_sampler),
     });
     rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -3277,8 +3296,9 @@ fn create_gpu(rs: &RenderState) -> Gpu {
             texture_entry(13),
             texture_entry(14),
             texture_entry(15),
+            texture_entry(16),
             wgpu::BindGroupLayoutEntry {
-                binding: 16,
+                binding: 17,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
@@ -3645,6 +3665,7 @@ fn create_gpu(rs: &RenderState) -> Gpu {
             stand_in(rs, false),
             stand_in(rs, false),
             stand_in(rs, false),
+            white(rs),
         ],
         // Replaced right below; wgpu needs a real group to start from.
         bind_group: rs.device.create_bind_group(&wgpu::BindGroupDescriptor {

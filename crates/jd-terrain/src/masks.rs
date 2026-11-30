@@ -1,6 +1,7 @@
 //! Masks and filters from World Creator's distribution and filter lists that the graph lacked
 //! (`docs/research/world-creator-parity-2026-10-24.md` gaps 3 and 5): the sun-direction /
-//! aspect mask, sky occlusion, and the border fade (zero edge / border blend).
+//! aspect mask, sky occlusion, and the border fade (zero edge / border blend) — and the wet ground
+//! beside water that a material's multiply layer darkens (Terrain3D paints it by hand).
 
 use jd_types::{JdError, JdResult};
 
@@ -265,9 +266,91 @@ pub fn terrain_action(
     Ok(out)
 }
 
+/// Ground wetted by standing water (a `water` depth layer: rivers, lakes, the sea, wetlands): 1
+/// under the water, fading to 0 over `reach_m` along the ground from its edge and over `rise_m`
+/// above the nearest water's surface (the splash and capillary fringe; a bank 3 m above a river
+/// stays dry). Smoothstep falloffs.
+pub fn wet_ground(
+    h: &Heightfield,
+    water: &Heightfield,
+    spacing_m: [f32; 2],
+    reach_m: f32,
+    rise_m: f32,
+) -> JdResult<Heightfield> {
+    if (water.width(), water.height()) != (h.width(), h.height()) {
+        return Err(JdError::invalid("water", "must match the terrain's size"));
+    }
+    for (name, v) in [("reach_m", reach_m), ("rise_m", rise_m)] {
+        if !(v > 0.0 && v.is_finite()) {
+            return Err(JdError::invalid(name, "must be positive"));
+        }
+    }
+    let (w, ht) = (h.width() as usize, h.height() as usize);
+    let at = |f: &Heightfield, i: usize| f.get((i % w) as u32, (i / w) as u32);
+    let wet = |i: usize| at(water, i) > 1e-3;
+    let (dist, origin) = crate::dist::nearest_seed(
+        &vec![true; w * ht],
+        (0..w * ht).filter(|&i| wet(i)),
+        w,
+        ht,
+        spacing_m,
+        reach_m,
+        None,
+    )?;
+    let fade = |x: f32| {
+        let t = x.clamp(0.0, 1.0);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    };
+    let mut out = Heightfield::new(h.width(), h.height(), h.tile_size(), h.halo())?;
+    out.fill_with(|x, y| {
+        let i = y as usize * w + x as usize;
+        let o = origin[i] as usize;
+        if origin[i] == u32::MAX {
+            return 0.0;
+        }
+        let rise = at(h, i) - (at(h, o) + at(water, o));
+        fade(dist[i] / reach_m) * fade(rise.max(0.0) / rise_m)
+    });
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ground_is_wet_beside_water_and_dry_far_away_or_high_above_it() {
+        // A river along x = 0 (1 m deep, surface at 1 m), flat ground east of it at 0.5 m, a
+        // 4 m bank from x = 8 (1 m cells).
+        let (mut h, mut water) = (
+            Heightfield::new(16, 4, 16, 0).expect("hf"),
+            Heightfield::new(16, 4, 16, 0).expect("hf"),
+        );
+        h.fill_with(|x, _| {
+            if x >= 8 {
+                4.0
+            } else if x == 0 {
+                0.0
+            } else {
+                0.5
+            }
+        });
+        water.fill_with(|x, _| if x == 0 { 1.0 } else { 0.0 });
+        let wet = wet_ground(&h, &water, [1.0, 1.0], 6.0, 1.0).expect("wet");
+        assert_eq!(wet.get(0, 1), 1.0, "under the water");
+        assert!(wet.get(1, 1) > 0.9, "the edge: {}", wet.get(1, 1));
+        assert!(
+            wet.get(3, 1) > 0.3 && wet.get(3, 1) < wet.get(1, 1),
+            "fading: {}",
+            wet.get(3, 1)
+        );
+        assert_eq!(wet.get(6, 1), 0.0, "beyond reach_m");
+        // Ground 3 m above the water's surface stays dry even right beside it.
+        h.fill_with(|x, _| if x == 0 { 0.0 } else { 4.0 });
+        let high = wet_ground(&h, &water, [1.0, 1.0], 6.0, 1.0).expect("wet");
+        assert_eq!(high.get(1, 1), 0.0, "3 m above the water");
+        assert!(wet_ground(&h, &water, [1.0, 1.0], 0.0, 1.0).is_err());
+    }
 
     #[test]
     fn actions_flip_turn_and_flatten_with_row_zero_south() {

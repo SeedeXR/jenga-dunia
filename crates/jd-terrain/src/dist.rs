@@ -21,10 +21,26 @@ pub(crate) fn water_distance(
     stop_m: f32,
     cancel: Option<&AtomicBool>,
 ) -> JdResult<Vec<f32>> {
+    Ok(nearest_seed(passable, seeds, w, h, spacing_m, stop_m, cancel)?.0)
+}
+
+/// [`water_distance`] plus, for every reached cell, the seed it was reached from (`u32::MAX`
+/// where none reached it).
+pub(crate) fn nearest_seed(
+    passable: &[bool],
+    seeds: impl Iterator<Item = usize>,
+    w: usize,
+    h: usize,
+    spacing_m: [f32; 2],
+    stop_m: f32,
+    cancel: Option<&AtomicBool>,
+) -> JdResult<(Vec<f32>, Vec<u32>)> {
     let mut dist = vec![f32::INFINITY; w * h];
+    let mut origin = vec![u32::MAX; w * h];
     let mut heap: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new(); // (metres as bits, cell)
     for i in seeds {
         dist[i] = 0.0;
+        origin[i] = i as u32;
         heap.push(Reverse((0, i as u32)));
     }
     let mut pops = 0usize;
@@ -53,10 +69,11 @@ pub(crate) fn water_distance(
                         .sqrt();
                 if nd < dist[j] {
                     dist[j] = nd;
+                    origin[j] = origin[i];
                     heap.push(Reverse((nd.to_bits(), j as u32)));
                 }
             }
         }
     }
-    Ok(dist)
+    Ok((dist, origin))
 }

@@ -1168,6 +1168,60 @@ fn film_terrain_pbr_import() {
 }
 
 #[test]
+#[ignore = "writes the user guide's figures (JD_GUIDE_OUT)"]
+fn guide_wet_ground() {
+    // Wet ground: rivers with their water, a wet-ground mask beside it, and a row that multiplies.
+    let dir = tempfile::tempdir().unwrap();
+    let server = world_of(dir.path(), 2048.0, 512);
+    let probe = server.clone();
+    let rivers = ok(
+        &server,
+        "graph.splice",
+        json!({ "layer": "height", "kind": "jd.hydrology.rivers@1", "params": { "water_depth_m": 2.0, "water_width_m": 14.0 } }),
+    )["id"]
+        .clone();
+    publish(&server, &rivers, "water", "river_water");
+    let wet = add(
+        &server,
+        "jd.hydrology.wet_ground@1",
+        json!({ "reach_m": 60.0, "rise_m": 3.0 }),
+    );
+    connect(&server, &rivers, "out", &wet, "in");
+    connect(&server, &rivers, "water", &wet, "water");
+    publish(&server, &wet, "out", "wet");
+    ok(
+        &server,
+        "project.set_look",
+        json!({ "materials": [{ "mask": "wet", "albedo": [0.5, 0.5, 0.5], "roughness": 0.9 }] }),
+    );
+    ok(&server, "graph.evaluate", json!({ "lod": 0 }));
+    let mut h = studio(server);
+    ready(&mut h);
+    show(&mut h, "Material 1 multiply");
+    h.get_by_label("Material 1 multiply").click();
+    h.run_steps(1);
+    settle(&mut h, |_| {
+        ok(&probe, "project.info", json!({}))["look"]["materials"][0]["blend"] == "multiply"
+    });
+    settle(&mut h, |_| true);
+    // Down to the river junction south-west of the centre, where the banks are low and wet.
+    let mut cam = h.state().viewport.camera;
+    (cam.centre_x, cam.centre_z, cam.centre_y) = (-150.0, 330.0, 150.0);
+    h.state_mut().viewport.set_camera(cam);
+    frame(&mut h, 0.3, 0.75);
+    settle(&mut h, |_| true);
+    show(&mut h, "Material 1 multiply");
+    shot(
+        &mut h,
+        "desktop-materials-wet",
+        &[
+            Callout("Material 1 mask", ""),
+            Callout("Material 1 multiply", ""),
+        ],
+    );
+}
+
+#[test]
 #[ignore = "records the user guide's videos (JD_GUIDE_OUT)"]
 fn film_hydrology() {
     let dir = tempfile::tempdir().unwrap();

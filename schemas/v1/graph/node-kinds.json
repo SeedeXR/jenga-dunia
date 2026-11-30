@@ -2534,6 +2534,49 @@
     }
   },
   {
+    "kind": "jd.hydrology.wet_ground@1",
+    "description": "Ground wetted by standing water: 1 under the `water` depth layer (rivers' `water`, `lakes`, the sea's `depth`, wetland water), fading to 0 over `reach_m` along the ground and over `rise_m` above the nearest water's surface (a high bank stays dry) — the mask for a material's `multiply` wet layer (darker, glossier)",
+    "inputs": [
+      {
+        "name": "in",
+        "ty": "heightfield",
+        "required": true
+      },
+      {
+        "name": "water",
+        "ty": "heightfield",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "ty": "heightfield",
+        "required": false
+      }
+    ],
+    "param_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "WetGroundParams",
+      "type": "object",
+      "properties": {
+        "reach_m": {
+          "description": "How far along the ground the wet fades out from the water's edge (metres).",
+          "type": "number",
+          "format": "float",
+          "default": 15.0
+        },
+        "rise_m": {
+          "description": "How far above the nearest water's surface it fades out (metres): the splash and capillary\nfringe — about a metre in sand and silt, more in clay.",
+          "type": "number",
+          "format": "float",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "kind": "jd.hydrology.wetland@1",
     "description": "Wetlands where water gathers on flat ground: probability = wet × flat — wet where the height above the nearest drainage (HAND: the network is ≥ `drainage_km2` upstream) is within about `waterlogged_m` (5.3 m, Nobre et al. 2011), or the optional 0..1 `wetness` input instead; flat fading out by `max_slope_deg` — cut at 0.5 (as the Wetland Intrinsic Potential tool). Outputs the `wetland` probability, the `marsh` core (≥ `marsh_at`, emergent plants in standing water) and `swamp` fringe (trees on saturated ground) masks, and the standing `water` depth (`water_depth_m` over the marsh, deeper in hollows, ≤ 2 m; publish it as `wetland_water` and the viewport draws it). Beside the height: the terrain is unchanged",
     "inputs": [

@@ -172,6 +172,7 @@ fn detail_tiles_blend_over_the_maps_by_their_weights() {
         emissive: None,
         details,
         detail_weights: Some(flat(64, [weight, 0, 0, 0])),
+        multiply: None,
     };
     // A black-and-white checker tile, fully weighted: it must show.
     let checker = Image {
@@ -212,7 +213,22 @@ fn detail_tiles_blend_over_the_maps_by_their_weights() {
         tiling: [1.0, 1.0, 0.0, 1.0],
         ..tile.clone()
     };
-    let detailed = shot(&mut h, maps(vec![tile], 255));
+    let detailed = shot(&mut h, maps(vec![tile.clone()], 255));
+    // A multiply layer (wet ground) tints the tiles too, though they replace the baked colour.
+    let wet = shot(
+        &mut h,
+        Maps {
+            multiply: Some(flat(64, [128, 128, 128, 255])),
+            ..maps(vec![tile], 255)
+        },
+    );
+    let luma = |i: &image::RgbaImage| i.pixels().map(|p| u64::from(p.0[1])).sum::<u64>();
+    assert!(
+        luma(&wet) * 10 < luma(&detailed) * 8,
+        "the wet tiles are not darker: {} vs {}",
+        luma(&wet),
+        luma(&detailed)
+    );
     // Anti-tiling on (detile, macro variation, cliff projection): the same tile, drawn differently.
     let varied = shot(&mut h, maps(vec![untiled], 255));
     let moved = detailed
@@ -1761,6 +1777,40 @@ fn the_materials_section_edits_the_stack_and_rebakes_the_maps() {
         assert!(
             Instant::now() < until,
             "the tiling was not cleared: {}",
+            look()
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Multiply (wet ground): the row turns into a flat grey, glossier multiply layer — the
+    // detail goes, its box hides — and the maps re-bake; a second click turns it back.
+    let before = bakes(h.state());
+    h.get_by_label("Material 1 multiply").scroll_to_me();
+    h.run();
+    h.get_by_label("Material 1 multiply").click();
+    h.run_steps(1);
+    let until = Instant::now() + Duration::from_secs(20);
+    while look()[0]["blend"] != "multiply" {
+        assert!(
+            Instant::now() < until,
+            "multiply was not written: {}",
+            look()
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(look()[0]["detail"].is_null() && look()[0]["roughness"] == 0.4);
+    settle(&mut h, |a| bakes(a) > before);
+    h.run_steps(30);
+    assert!(h.query_by_label("Material 1 detail").is_none());
+    assert_eq!(look()[0]["blend"], "multiply");
+    h.get_by_label("Material 1 multiply").click();
+    h.run_steps(1);
+    let until = Instant::now() + Duration::from_secs(20);
+    while look()[0]["blend"] != "replace" {
+        assert!(
+            Instant::now() < until,
+            "multiply was not cleared: {}",
             look()
         );
         h.step();

@@ -1884,8 +1884,25 @@ impl StudioApp {
                 {
                     m["roughness"] = json!(r);
                 }
+                let mut multiply = m["blend"] == "multiply";
+                if look::checkbox(ui, &mut multiply, &format!("Material {} multiply", i + 1))
+                    .on_hover_text("Multiply what lies beneath by this colour and roughness, weighted by the mask, instead of covering it: a tint, or wet ground (starts at grey 0.73 — half the reflectance, as wet sand — and roughness 0.4; mask it with a wet-ground node). Flat colour only. Baked into the viewport and the GLB; Unreal's generated material multiplies it; Unity cannot")
+                    .changed()
+                    && let Some(o) = m.as_object_mut()
+                {
+                    if multiply {
+                        o.insert("blend".into(), json!("multiply"));
+                        o.insert("albedo".into(), json!([0.73, 0.73, 0.73]));
+                        o.insert("roughness".into(), json!(0.4));
+                        for k in ["detail", "texture", "tiling"] {
+                            o.remove(k);
+                        }
+                    } else {
+                        o.remove("blend");
+                    }
+                }
                 let mut detail = !m["detail"].is_null();
-                if look::checkbox(ui, &mut detail, &format!("Material {} detail", i + 1))
+                if !multiply && look::checkbox(ui, &mut detail, &format!("Material {} detail", i + 1))
                     .on_hover_text("Tileable detail: a seamless grain tile repeated every tile_m metres, blended by this layer's mask in the viewport, baked into exported maps by world position, written as tiles for Unity and Unreal")
                     .changed()
                 {
@@ -4642,6 +4659,12 @@ impl StudioApp {
                             })
                             .collect::<Result<_, String>>()?,
                         detail_weights: match v["detail_weights_png_base64"].as_str() {
+                            Some(w) if !w.is_empty() => {
+                                Some(crate::viewport::Image::from_png_base64(w)?)
+                            }
+                            _ => None,
+                        },
+                        multiply: match v["multiply_png_base64"].as_str() {
                             Some(w) if !w.is_empty() => {
                                 Some(crate::viewport::Image::from_png_base64(w)?)
                             }

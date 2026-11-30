@@ -172,6 +172,11 @@
             "macro_m": 0.0,
             "cliff": false
           }
+        },
+        "blend": {
+          "description": "`replace` (default) lerps towards this layer; `multiply` multiplies the colour and\nroughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo\n[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.",
+          "$ref": "#/$defs/Blend",
+          "default": "replace"
         }
       },
       "additionalProperties": false,
@@ -336,6 +341,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "Blend": {
+      "description": "How a material layer combines with the stack beneath it.",
+      "oneOf": [
+        {
+          "description": "Lerp the colour and roughness towards the layer's by its mask (the default).",
+          "type": "string",
+          "const": "replace"
+        },
+        {
+          "description": "Multiply the colour and roughness beneath by lerp(1, the layer's, mask): a tint, or wet\nground (a grey colour darkens, a roughness under 1 glosses). Flat colour only. sRGB values\nmultiply as their linear ones do (a pure 2.2 power law keeps products), so wet sand's halved\nreflectance is a colour of 0.5^(1/2.2) ≈ 0.73.",
+          "type": "string",
+          "const": "multiply"
+        }
+      ]
     }
   }
 }

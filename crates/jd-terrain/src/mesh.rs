@@ -184,6 +184,12 @@ pub(crate) fn bake_albedo(
                     .mask
                     .as_ref()
                     .map_or(1.0, |m| m.get(cx, cz).clamp(0.0, 1.0));
+                if l.blend == Blend::Multiply {
+                    for (ck, lk) in c.iter_mut().zip(&l.albedo) {
+                        *ck *= 1.0 + (lk - 1.0) * wgt;
+                    }
+                    continue;
+                }
                 for (ck, lk) in c.iter_mut().zip(&l.albedo) {
                     *ck += (lk - *ck) * wgt;
                 }
@@ -251,6 +257,27 @@ pub struct BakedMaps {
     /// The masks of the first four detail layers packed into an RGBA PNG at the map size
     /// (row 0 = south), for a viewport that blends the tiles itself; `None` without details.
     pub detail_weights: Option<Vec<u8>>,
+    /// The tint and wetness on top of the stack (sRGB RGB PNG at the map size, white = none), for
+    /// a viewport whose tiles replace the baked colour: in stack order, each multiply layer
+    /// multiplies it and each replace layer covers it by its weight, so a tint under a later
+    /// layer does not reach that layer's tile. `None` without both details and multiply layers.
+    pub multiply: Option<Vec<u8>>,
+}
+
+/// How a material layer combines with the stack beneath it.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Blend {
+    /// Lerp the colour and roughness towards the layer's by its mask (the default).
+    #[default]
+    Replace,
+    /// Multiply the colour and roughness beneath by lerp(1, the layer's, mask): a tint, or wet
+    /// ground (a grey colour darkens, a roughness under 1 glosses). Flat colour only. sRGB values
+    /// multiply as their linear ones do (a pure 2.2 power law keeps products), so wet sand's halved
+    /// reflectance is a colour of 0.5^(1/2.2) ≈ 0.73.
+    Multiply,
 }
 
 /// A material layer blended over the base maps by a 0..1 mask (the material graph's layer
@@ -272,6 +299,8 @@ pub struct MaterialLayer {
     /// An image texture set (albedo + optional normal, repeated every `tile_m`): the albedo is
     /// sampled into the macro maps by world position and the set is exported as the layer's tile.
     pub texture: Option<std::sync::Arc<crate::detail::TextureSet>>,
+    /// Replace (lerp) or multiply what lies beneath.
+    pub blend: Blend,
 }
 
 /// Bake albedo, normal and roughness maps from the full field, sampled every `ts` cells so no
@@ -346,6 +375,12 @@ fn validate_layers(hf: &Heightfield, layers: &[MaterialLayer]) -> JdResult<()> {
         }
         if let Some(t) = &l.texture {
             t.validate()?;
+        }
+        if l.blend == Blend::Multiply && (l.detail.is_some() || l.texture.is_some()) {
+            return Err(JdError::invalid(
+                "materials",
+                format!("layer {k}: a multiply layer is a flat colour (no detail or texture)"),
+            ));
         }
     }
     Ok(())
@@ -423,22 +458,40 @@ fn bake_maps_body(
                 }
             }
         }
-        let mut out = std::io::Cursor::new(Vec::new());
-        image::write_buffer_with_format(
-            &mut out,
+        Some(crate::detail::encode(
             &rgba,
-            tw,
-            th,
+            [tw, th],
             image::ExtendedColorType::Rgba8,
-            image::ImageFormat::Png,
-        )
-        .map_err(|e| {
-            JdError::new(
-                jd_types::ErrorCode::E_INTERNAL,
-                format!("PNG encode failed: {e}"),
-            )
-        })?;
-        Some(out.into_inner())
+        )?)
+    };
+    let multiply = if details.is_empty() || !layers.iter().any(|l| l.blend == Blend::Multiply) {
+        None
+    } else {
+        let mut rgb = Vec::with_capacity((tw * th * 3) as usize);
+        for gz in 0..th {
+            for gx in 0..tw {
+                let (cx, cz) = ((gx * ts).min(w - 1), (gz * ts).min(h - 1));
+                let mut f = [1.0f32; 3];
+                for l in layers {
+                    let wgt = l
+                        .mask
+                        .as_ref()
+                        .map_or(1.0, |m| m.get(cx, cz).clamp(0.0, 1.0));
+                    for (fk, lk) in f.iter_mut().zip(&l.albedo) {
+                        *fk = match l.blend {
+                            Blend::Multiply => *fk * (1.0 + (lk - 1.0) * wgt),
+                            Blend::Replace => *fk + (1.0 - *fk) * wgt,
+                        };
+                    }
+                }
+                rgb.extend(f.map(|v| (v * 255.0).round() as u8));
+            }
+        }
+        Some(crate::detail::encode(
+            &rgb,
+            [tw, th],
+            image::ExtendedColorType::Rgb8,
+        )?)
     };
     Ok(BakedMaps {
         albedo,
@@ -448,6 +501,7 @@ fn bake_maps_body(
         px,
         details,
         detail_weights,
+        multiply,
     })
 }
 
@@ -468,7 +522,8 @@ pub(crate) fn bake_emissive(
         for gx in 0..tw {
             let (cx, cz) = cell(gx, gz);
             let mut e = [0.0f32; 3];
-            for l in layers {
+            // Multiply layers tint and wet the surface; they do not cover a glow.
+            for l in layers.iter().filter(|l| l.blend == Blend::Replace) {
                 let wgt = l
                     .mask
                     .as_ref()
@@ -732,7 +787,11 @@ pub(crate) fn bake_normal_roughness_against(
                     .mask
                     .as_ref()
                     .map_or(1.0, |m| m.get(x as u32, z as u32).clamp(0.0, 1.0));
-                r += (f64::from(l.roughness) - r) * f64::from(wgt);
+                let (lr, w) = (f64::from(l.roughness), f64::from(wgt));
+                r = match l.blend {
+                    Blend::Replace => r + (lr - r) * w,
+                    Blend::Multiply => r * (1.0 + (lr - 1.0) * w),
+                };
             }
             let ao = 1.0 - occ.get(x as u32, z as u32).clamp(0.0, 1.0);
             rough.extend_from_slice(&[(ao * 255.0).round() as u8, (r * 255.0).round() as u8, 0]);
@@ -2221,6 +2280,7 @@ mod tests {
             emissive: [0.0; 3],
             detail: None,
             texture: None,
+            blend: Blend::Replace,
         };
         let grainy = MaterialLayer {
             detail: Some(crate::detail::Detail {
@@ -2407,6 +2467,7 @@ mod tests {
             emissive: [0.0; 3],
             detail: None,
             texture: None,
+            blend: Blend::Replace,
         };
         let plain = bake_maps(&h, [320.0, 160.0], 64).expect("plain");
         let layered =
@@ -2433,8 +2494,51 @@ mod tests {
             emissive: [0.0; 3],
             detail: None,
             texture: None,
+            blend: Blend::Replace,
         };
         assert!(bake_maps_with(&h, [320.0, 160.0], 64, &[bad]).is_err());
+        // Multiply (wet ground): halves the colour and the roughness where its mask is, on top
+        // of whatever is beneath — the red west goes dark red, the east ramp darkens too.
+        let wet = MaterialLayer {
+            mask: None,
+            albedo: [0.5; 3],
+            roughness: 0.5,
+            emissive: [0.0; 3],
+            detail: None,
+            texture: None,
+            blend: Blend::Multiply,
+        };
+        let soaked = bake_maps_with(&h, [320.0, 160.0], 64, &[red.clone(), wet.clone()])
+            .expect("multiplied");
+        let (c, rc) = (rgb(&soaked.albedo), rgb(&soaked.roughness));
+        assert_eq!(c.get_pixel(4, 8).0, [128, 0, 0]);
+        let half = |v: u8| (f32::from(v) / 2.0).round() as u8;
+        assert_eq!(c.get_pixel(28, 8).0, a.get_pixel(28, 8).0.map(half));
+        assert!(rc.get_pixel(4, 8)[1].abs_diff(half(rb.get_pixel(4, 8)[1])) <= 1);
+        assert!(soaked.multiply.is_none(), "no tiles to tint");
+        // With a tile, the viewport's multiply map follows the stack: a wet layer over the tiled
+        // layer tints it; under it, the tiled layer covers the wet.
+        let tiled = MaterialLayer {
+            detail: Some(crate::detail::Detail {
+                px: 16,
+                ..Default::default()
+            }),
+            ..red.clone()
+        };
+        let factor = |stack: &[MaterialLayer]| {
+            let m = bake_maps_with(&h, [320.0, 160.0], 64, stack).expect("bake");
+            rgb(m.multiply.as_ref().expect("multiply map"))
+                .get_pixel(4, 8)
+                .0
+        };
+        assert_eq!(factor(&[tiled.clone(), wet.clone()]), [128; 3]);
+        assert_eq!(factor(&[wet.clone(), tiled]), [255; 3]);
+        // A multiply layer is a flat colour.
+        let grainy_wet = MaterialLayer {
+            detail: Some(crate::detail::Detail::default()),
+            ..wet
+        };
+        assert!(bake_maps_with(&h, [320.0, 160.0], 64, &[grainy_wet]).is_err());
     }
 
     #[test]
@@ -2450,6 +2554,7 @@ mod tests {
             emissive: [1.0, 0.35, 0.05],
             detail: None,
             texture: None,
+            blend: Blend::Replace,
         };
         let maps =
             bake_maps_with(&h, [320.0, 160.0], 64, std::slice::from_ref(&glow)).expect("bake");

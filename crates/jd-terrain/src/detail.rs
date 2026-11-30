@@ -159,7 +159,7 @@ fn pack(n: u32, c: &Channels<'_>) -> JdResult<Packs> {
     let texels = (n * n) as usize;
     let rgba = |f: &dyn Fn(usize) -> [u8; 4]| -> JdResult<Vec<u8>> {
         let raw: Vec<u8> = (0..texels).flat_map(f).collect();
-        encode(&raw, n, image::ExtendedColorType::Rgba8)
+        encode(&raw, [n, n], image::ExtendedColorType::Rgba8)
     };
     Ok(Packs {
         albedo_height: rgba(&|i| {
@@ -183,7 +183,7 @@ fn pack(n: u32, c: &Channels<'_>) -> JdResult<Packs> {
             &(0..texels)
                 .flat_map(|i| [c.ao[i], c.roughness[i], c.metallic[i]])
                 .collect::<Vec<_>>(),
-            n,
+            [n, n],
             image::ExtendedColorType::Rgb8,
         )?,
     })
@@ -251,12 +251,17 @@ pub fn bake_detail(
 }
 
 fn png(rgb: &[u8], n: u32) -> JdResult<Vec<u8>> {
-    encode(rgb, n, image::ExtendedColorType::Rgb8)
+    encode(rgb, [n, n], image::ExtendedColorType::Rgb8)
 }
 
-fn encode(raw: &[u8], n: u32, kind: image::ExtendedColorType) -> JdResult<Vec<u8>> {
+/// PNG bytes of `raw` pixels, `[width, height]`.
+pub(crate) fn encode(
+    raw: &[u8],
+    [w, h]: [u32; 2],
+    kind: image::ExtendedColorType,
+) -> JdResult<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
-    image::write_buffer_with_format(&mut out, raw, n, n, kind, image::ImageFormat::Png).map_err(
+    image::write_buffer_with_format(&mut out, raw, w, h, kind, image::ImageFormat::Png).map_err(
         |e| {
             JdError::new(
                 jd_types::ErrorCode::E_INTERNAL,

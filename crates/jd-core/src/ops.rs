@@ -1984,6 +1984,7 @@ pub mod graph {
             detail: None,
             texture: None,
             tiling: Default::default(),
+            blend: Default::default(),
         }
     }
 
@@ -6446,6 +6447,11 @@ pub mod terrain {
         /// generated Unreal material; all off by default.
         #[serde(default)]
         pub tiling: jd_terrain::Tiling,
+        /// `replace` (default) lerps towards this layer; `multiply` multiplies the colour and
+        /// roughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo
+        /// [0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only.
+        #[serde(default)]
+        pub blend: jd_terrain::Blend,
     }
 
     /// An image texture set for a material layer.
@@ -6712,6 +6718,7 @@ pub mod terrain {
                     emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32),
                     detail: detail_of(&m.detail),
                     texture: texture_of(ctx, &m.texture)?,
+                    blend: m.blend,
                 })
             })
             .collect()
@@ -6745,6 +6752,12 @@ pub mod terrain {
         /// for blending the tiles in a viewport; empty without details.
         #[serde(default)]
         pub detail_weights_png_base64: String,
+        /// The tint and wetness on top of the stack (sRGB RGB PNG at the map size, base64, white =
+        /// none; a later replace layer covers an earlier multiply by its weight): a viewport's
+        /// tiles replace the baked colour, so it multiplies them by this; empty without both
+        /// details and multiply layers.
+        #[serde(default)]
+        pub multiply_png_base64: String,
     }
 
     /// `terrain.layers` result.
@@ -7107,6 +7120,7 @@ pub mod terrain {
                             emissive_png_base64: maps.emissive.as_deref().map(b64),
                             details: maps.details.iter().map(|(k, t)| DetailOut { layer: *k, mask: p.materials[*k].mask.clone(), tile_m: t.tile_m, px: t.px, albedo_png_base64: b64(&t.albedo), normal_png_base64: b64(&t.normal), tiling: p.materials[*k].tiling }).collect(),
                             detail_weights_png_base64: maps.detail_weights.as_deref().map(b64).unwrap_or_default(),
+                            multiply_png_base64: maps.multiply.as_deref().map(b64).unwrap_or_default(),
                         },
                         Vec::new(),
                     ))
@@ -7238,7 +7252,7 @@ pub mod terrain {
                     .zip(&mat_fields)
                     .zip(&textures)
                     .enumerate()
-                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: m.mask.clone().unwrap_or_else(|| format!("material_{i}")), mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone(), tiling: m.tiling })
+                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: m.mask.clone().unwrap_or_else(|| format!("material_{i}")), mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone(), tiling: m.tiling, blend: m.blend })
                     .collect();
                 let geo = ctx.with_project(|proj| {
                     let w = &proj.doc.world;

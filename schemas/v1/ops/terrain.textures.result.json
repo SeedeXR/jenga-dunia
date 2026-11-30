@@ -47,6 +47,11 @@
       "description": "The first four detail layers' masks packed into an RGBA PNG at the map size (base64),\nfor blending the tiles in a viewport; empty without details.",
       "type": "string",
       "default": ""
+    },
+    "multiply_png_base64": {
+      "description": "The tint and wetness on top of the stack (sRGB RGB PNG at the map size, base64, white =\nnone; a later replace layer covers an earlier multiply by its weight): a viewport's\ntiles replace the baked colour, so it multiplies them by this; empty without both\ndetails and multiply layers.",
+      "type": "string",
+      "default": ""
     }
   },
   "required": [

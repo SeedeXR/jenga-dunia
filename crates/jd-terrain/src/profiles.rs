@@ -89,6 +89,8 @@ pub struct ProfileMaterial<'a> {
     pub texture: Option<std::sync::Arc<crate::detail::TextureSet>>,
     /// How the tile hides its repetition (written to the manifest for the engines' materials).
     pub tiling: crate::detail::Tiling,
+    /// Replace or multiply: a multiply layer's mask is `multiply_<name>.png`, not a weightmap.
+    pub blend: crate::mesh::Blend,
 }
 
 /// Write the profile for `height` with `masks` (name, 0..1 field) as weightmaps.
@@ -161,6 +163,7 @@ pub fn export_profile_tiled(
                     detail: m.detail,
                     texture: m.texture.clone(),
                     tiling: m.tiling,
+                    blend: m.blend,
                 })
                 .collect();
             let cut_holes = holes
@@ -256,6 +259,28 @@ pub fn export_profile_with_holes(
     };
     for m in materials {
         m.tiling.validate()?;
+        if m.blend == crate::mesh::Blend::Multiply {
+            if m.detail.is_some() || m.texture.is_some() {
+                return Err(JdError::invalid(
+                    "materials",
+                    format!(
+                        "layer `{}`: a multiply layer is a flat colour (no detail or texture)",
+                        m.name
+                    ),
+                ));
+            }
+            // Engines name layers by it: one landscape layer cannot be both painted and multiplied.
+            if materials
+                .iter()
+                .any(|o| o.blend == crate::mesh::Blend::Replace && o.name == m.name)
+            {
+                return Err(JdError::invalid(
+                    "materials",
+                    format!("layer `{}` is both a replace and a multiply layer", m.name),
+                )
+                .next("Give the multiply row its own mask layer (e.g. publish a copy as `wet`)."));
+            }
+        }
         if !safe(&m.name) {
             return Err(JdError::invalid(
                 "materials",
@@ -327,30 +352,31 @@ pub fn export_profile_with_holes(
             .to_owned(),
     ];
     // Weightmaps: 8-bit grayscale PNG (Unreal's format; Unity reads them through the script).
-    let write_weight = |name: &str, m: &Heightfield, files: &mut Vec<String>| -> JdResult<String> {
-        let mut img = image::GrayImage::new(w, h);
-        for y in 0..h {
-            for x in 0..w {
-                let v = (m.get(x, y).clamp(0.0, 1.0) * 255.0).round() as u8;
-                // Image row 0 is north for both engines' weightmap importers.
-                img.put_pixel(x, h - 1 - y, image::Luma([v]));
+    let write_weight =
+        |prefix: &str, name: &str, m: &Heightfield, files: &mut Vec<String>| -> JdResult<String> {
+            let mut img = image::GrayImage::new(w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    let v = (m.get(x, y).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    // Image row 0 is north for both engines' weightmap importers.
+                    img.put_pixel(x, h - 1 - y, image::Luma([v]));
+                }
             }
-        }
-        let file = format!("weight_{name}.png");
-        if files.contains(&file) {
-            return Ok(file); // named in `masks` and as a material mask: one weightmap
-        }
-        img.save(dir.join(&file)).map_err(|e| {
-            JdError::new(
-                jd_types::ErrorCode::E_INTERNAL,
-                format!("PNG write failed: {e}"),
-            )
-        })?;
-        files.push(file.clone());
-        Ok(file)
-    };
+            let file = format!("{prefix}_{name}.png");
+            if files.contains(&file) {
+                return Ok(file); // named in `masks` and as a material mask: one weightmap
+            }
+            img.save(dir.join(&file)).map_err(|e| {
+                JdError::new(
+                    jd_types::ErrorCode::E_INTERNAL,
+                    format!("PNG write failed: {e}"),
+                )
+            })?;
+            files.push(file.clone());
+            Ok(file)
+        };
     for (name, m) in masks {
-        write_weight(name, m, &mut files)?;
+        write_weight("weight", name, m, &mut files)?;
     }
     // Ambient occlusion: 8-bit, 1 − sky occlusion within 16 cells (Unity: a custom terrain
     // shader's AO input or a mask-map G channel; Unreal: a landscape material texture sample).
@@ -396,8 +422,21 @@ pub fn export_profile_with_holes(
     if !materials.is_empty() {
         let mut layers = Vec::new();
         for m in materials {
+            if m.blend == crate::mesh::Blend::Multiply {
+                // Not a paint layer: engines normalise weightmaps against each other, and a tint
+                // or wetness sits on top of them all. Its mask under its own name.
+                let file = match m.mask {
+                    Some(f) => Some(write_weight("multiply", &m.name, f, &mut files)?),
+                    None => None,
+                };
+                layers.push(serde_json::json!({
+                    "name": m.name, "blend": "multiply", "multiply_map": file,
+                    "albedo_srgb": m.albedo, "roughness": m.roughness,
+                }));
+                continue;
+            }
             let weightmap = match m.mask {
-                Some(f) => Some(write_weight(&m.name, f, &mut files)?),
+                Some(f) => Some(write_weight("weight", &m.name, f, &mut files)?),
                 None => {
                     loss.push(format!("layer `{}` has no mask (it applies everywhere): no weightmap — treat it as the base layer", m.name));
                     None
@@ -458,6 +497,15 @@ pub fn export_profile_with_holes(
         loss.push("weights are 8-bit (256 steps) at the heightmap's resolution".to_owned());
         if materials
             .iter()
+            .any(|m| m.blend == crate::mesh::Blend::Multiply)
+        {
+            loss.push(match profile {
+                EngineProfile::Unity => "multiply layers (tint, wetness): `multiply_<name>.png` with the layer's `albedo_srgb` and `roughness` factors — Unity's terrain shaders have no multiply layer, so the importer does not apply it (a custom terrain shader would); the Blender GLB carries it baked",
+                EngineProfile::Unreal => "multiply layers (tint, wetness): import `multiply_<name>.png` onto a Non Weight-Blended layer of that name — jd_landscape_material.py multiplies the blended colour by lerp(1, albedo_srgb, the layer) and the roughness by lerp(1, roughness, the layer)",
+            }.to_owned());
+        }
+        if materials
+            .iter()
             .any(|m| m.emissive.iter().any(|c| *c > 0.0))
         {
             loss.push("emissive: listed per layer; a terrain layer's material must take it as an emissive colour input (Unity: a custom terrain shader; Unreal: the Landscape material's Emissive Color, weighted by the layer)".to_owned());
@@ -471,6 +519,7 @@ pub fn export_profile_with_holes(
         let mut splats = Vec::new();
         let weights: Vec<(&str, &Heightfield)> = materials
             .iter()
+            .filter(|m| m.blend == crate::mesh::Blend::Replace)
             .filter_map(|m| m.mask.map(|f| (m.name.as_str(), f)))
             .collect();
         for (k, chunk) in weights.chunks(4).enumerate() {
@@ -609,6 +658,7 @@ mod tests {
             detail: None,
             texture: None,
             tiling: Default::default(),
+            blend: Default::default(),
         }];
         let r = export_profile_with_holes(
             EngineProfile::Unreal,
@@ -720,6 +770,7 @@ mod tests {
                 detail: None,
                 texture: None,
                 tiling: Default::default(),
+                blend: Default::default(),
             },
             ProfileMaterial {
                 name: "snow".into(),
@@ -730,6 +781,7 @@ mod tests {
                 detail: None,
                 texture: None,
                 tiling: Default::default(),
+                blend: Default::default(),
             },
         ];
         let dir = tempfile::tempdir().expect("tmp");
@@ -774,6 +826,60 @@ mod tests {
         );
         let readme = std::fs::read_to_string(dir.path().join("u/README.md")).expect("readme");
         assert!(readme.contains("Lost in translation"));
+        // A multiply (wet) layer: its mask as multiply_<name>.png, no weightmap, no splat
+        // channel, its mode in the manifest; a name shared with a paint layer or a detail is refused.
+        let wet = ProfileMaterial {
+            name: "wet".into(),
+            blend: crate::mesh::Blend::Multiply,
+            albedo: [0.73; 3],
+            roughness: 0.4,
+            ..stack[1].clone()
+        };
+        let r = export_profile_with(
+            EngineProfile::Unreal,
+            &h,
+            &[],
+            &[stack[1].clone(), wet.clone()],
+            &dir.path().join("w"),
+            None,
+            None,
+        )
+        .expect("wet");
+        assert!(r.files.contains(&"multiply_wet.png".to_owned()));
+        assert!(!r.files.contains(&"weight_wet.png".to_owned()));
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.path().join("w/materials.json")).expect("read"),
+        )
+        .expect("json");
+        assert_eq!(manifest["layers"][1]["blend"], "multiply");
+        assert_eq!(manifest["layers"][1]["multiply_map"], "multiply_wet.png");
+        assert_eq!(
+            manifest["splatmaps"][0]["channels"],
+            serde_json::json!(["snow"])
+        );
+        assert!(r.loss.iter().any(|l| l.contains("Non Weight-Blended")));
+        let clash = ProfileMaterial {
+            name: "snow".into(),
+            ..wet.clone()
+        };
+        let grainy = ProfileMaterial {
+            detail: Some(crate::detail::Detail::default()),
+            ..wet
+        };
+        for bad in [clash, grainy] {
+            assert!(
+                export_profile_with(
+                    EngineProfile::Unreal,
+                    &h,
+                    &[],
+                    &[stack[1].clone(), bad],
+                    &dir.path().join("x"),
+                    None,
+                    None
+                )
+                .is_err()
+            );
+        }
         let plain = export_profile(EngineProfile::Unreal, &h, &[], &dir.path().join("p"), None)
             .expect("plain");
         assert!(plain.loss.is_empty() && !plain.files.contains(&"materials.json".to_owned()));
@@ -786,6 +892,7 @@ mod tests {
             detail: None,
             texture: None,
             tiling: Default::default(),
+            blend: Default::default(),
         }];
         assert!(
             export_profile_with(

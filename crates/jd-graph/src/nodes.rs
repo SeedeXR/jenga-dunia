@@ -768,6 +768,24 @@ struct WetnessParams {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct WetGroundParams {
+    /// How far along the ground the wet fades out from the water's edge (metres).
+    #[serde(default = "wet_reach")]
+    reach_m: f32,
+    /// How far above the nearest water's surface it fades out (metres): the splash and capillary
+    /// fringe — about a metre in sand and silt, more in clay.
+    #[serde(default = "wet_rise")]
+    rise_m: f32,
+}
+fn wet_reach() -> f32 {
+    15.0
+}
+fn wet_rise() -> f32 {
+    1.0
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RiversParams {
     /// Log-scaled flow accumulation (0..1) above which a cell is a river channel.
     #[serde(default = "rivers_threshold")]
@@ -1897,6 +1915,17 @@ pub fn register_all(r: &mut Registry) {
             let wp: WetnessParams = params(p)?;
             Ok(out("out", wetness_index_with(field(i, "in")?, spacing_m(ctx), wp.method)?))
         },
+    ).with_memory(24.0));
+    r.register(NodeDef::new::<WetGroundParams, _>(
+        "jd.hydrology.wet_ground@1",
+        "Ground wetted by standing water: 1 under the `water` depth layer (rivers' `water`, `lakes`, the sea's `depth`, wetland water), fading to 0 over `reach_m` along the ground and over `rise_m` above the nearest water's surface (a high bank stays dry) — the mask for a material's `multiply` wet layer (darker, glossier)",
+        vec![port("in", PortType::Heightfield, true), port("water", PortType::Heightfield, true)],
+        vec![port("out", PortType::Heightfield, false)],
+        |ctx, p, i| {
+            let wp: WetGroundParams = params(p)?;
+            Ok(out("out", jd_terrain::wet_ground(field(i, "in")?, field(i, "water")?, spacing_m(ctx), wp.reach_m, wp.rise_m)?))
+        },
+    // Scratch: distance and origin (8 B/cell), the passable mask and the heap.
     ).with_memory(24.0));
     r.register(
         NodeDef::new::<OutputParams, _>(

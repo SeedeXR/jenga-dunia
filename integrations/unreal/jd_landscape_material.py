@@ -9,7 +9,10 @@ It reads the profile's materials.json and imports each layer's packed tiles — 
 detail_<name>_orm (R ambient occlusion, G roughness, B metallic) — then builds M_JD_Landscape: one
 LandscapeLayerBlend per channel (base colour, normal, roughness, ambient occlusion), every layer
 height-blended (LB_HeightBlend) on its tile's A, sampled through LandscapeLayerCoords at the layer's
-tile_m; layers without tiles blend their flat colour and roughness. Assign the material to the
+tile_m; layers without tiles blend their flat colour and roughness. Multiply layers (tint, wetness:
+`"blend": "multiply"`) are not blended: each is a LandscapeLayerSample of its own Non Weight-Blended
+layer (import multiply_<name>.png onto it) that multiplies the blended colour by lerp(1, its colour)
+and the roughness by lerp(1, its roughness). Assign the material to the
 Landscape: its Paint panel lists the layers by these names — create each layer's info there
 (+ ▸ Weight-Blended Layer; Unreal 5.8's Python cannot name a LandscapeLayerInfoObject, its LayerName is
 read-only) and import weight_<layer>.png onto it.
@@ -162,8 +165,7 @@ def build(profile, dest="/Game/JengaDunia/Landscape"):
             li.set_editor_property("preview_weight", 1.0 / len(layers))
             inputs.append(li)
         b.set_editor_property("layers", inputs)
-        MEL.connect_material_property(b, "", prop)
-        blends[key] = b
+        blends[key] = (b, prop)
     summary = {"material": mat.get_path_name(), "layers": [], "textures": 0}
     for k, m in enumerate(layers):
         name, y = _layer(m), k * 900
@@ -197,11 +199,37 @@ def build(profile, dest="/Game/JengaDunia/Landscape"):
             one = _const(mat, unreal.MaterialExpressionConstant, -900, y + 450, r=1.0)
             src = {"colour": (col, ""), "normal": (nrm, ""), "roughness": (rough, ""), "ao": (one, "")}
             height = (_const(mat, unreal.MaterialExpressionConstant, -900, y + 600, r=0.5), "")
-        for key, b in blends.items():
+        for key, (b, _) in blends.items():
             node, out = src[key]
             MEL.connect_material_expressions(node, out, b, f"Layer {name}")
             MEL.connect_material_expressions(height[0], height[1], b, f"Height {name}")
         summary["layers"].append({"name": name, "textured": textured, "blend": "LB_HeightBlend"})
+    # Multiply layers on top of the blend: out × lerp(1, factor, the layer's weight).
+    mults = [m for m in meta.get("layers", []) if m.get("blend") == "multiply"]
+    for key, (b, prop) in blends.items():
+        out = b
+        for j, m in enumerate(mults if key in ("colour", "roughness") else []):
+            x, y = 200 + 450 * j, (0 if key == "colour" else 600)
+            # Unmasked (no multiply_map): everywhere, weight 1.
+            sample = (_const(mat, unreal.MaterialExpressionLandscapeLayerSample, x, y + 150,
+                             parameter_name=m["name"], preview_weight=0.0) if m.get("multiply_map")
+                      else _const(mat, unreal.MaterialExpressionConstant, x, y + 150, r=1.0))
+            factor = ([c ** 2.2 for c in m["albedo_srgb"]] if key == "colour" else [float(m["roughness"])] * 3)
+            f = _const(mat, unreal.MaterialExpressionConstant3Vector, x, y + 250,
+                       constant=unreal.LinearColor(factor[0], factor[1], factor[2], 1.0))
+            one = _const(mat, unreal.MaterialExpressionConstant, x, y + 350, r=1.0)
+            lerp = MEL.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, x + 150, y + 200)
+            MEL.connect_material_expressions(one, "", lerp, "A")
+            MEL.connect_material_expressions(f, "", lerp, "B")
+            MEL.connect_material_expressions(sample, "", lerp, "Alpha")
+            mul = MEL.create_material_expression(mat, unreal.MaterialExpressionMultiply, x + 300, y)
+            MEL.connect_material_expressions(out, "", mul, "A")
+            MEL.connect_material_expressions(lerp, "", mul, "B")
+            if key == "roughness":  # a scalar output: one channel of the vector product
+                mul = _channel(mat, mul, "", "r", x + 400, y)[0]
+            out = mul
+        MEL.connect_material_property(out, "", prop)
+    summary["multiply_layers"] = [m["name"] for m in mults]
     MEL.recompile_material(mat)
     unreal.EditorAssetLibrary.save_loaded_asset(mat)
     return summary

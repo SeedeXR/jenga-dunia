@@ -180,6 +180,11 @@ try:
             mat = unreal.EditorAssetLibrary.load_asset(built["material"])
             mel = unreal.MaterialEditingLibrary
             base = mel.get_material_property_input_node(mat, unreal.MaterialProperty.MP_BASE_COLOR)
+            # Multiply layers (tint, wetness) sit on top: follow each Multiply's A down to the blend.
+            multiplies = 0
+            while base and base.get_class().get_name() == "MaterialExpressionMultiply":
+                multiplies += 1
+                base = mel.get_inputs_for_material_expression(mat, base)[0]
             blend_types = sorted({str(l.get_editor_property("blend_type")) for l in base.get_editor_property("layers")}) if base else []
             stats = mel.get_statistics(mat) if hasattr(mel, "get_statistics") else None
             instr = stats.get_editor_property("num_pixel_shader_instructions") if stats else None
@@ -188,12 +193,14 @@ try:
                 "layer_names": [str(l.get_editor_property("layer_name")) for l in base.get_editor_property("layers")] if base else [],
                 "blend_types": blend_types,
                 "pixel_shader_instructions": instr,
+                "colour_multiplies": multiplies,
             })
             report["landscape_material"] = built
             # Structure only: under -NullRHI no shader is compiled, so the statistics read 0.
             mat_ok = bool(base) and base.get_class().get_name() == "MaterialExpressionLandscapeLayerBlend" \
                 and bool(blend_types) and all("HEIGHT" in t.upper() for t in blend_types) \
-                and built["textures"] == 3 * sum(l["textured"] for l in built["layers"])
+                and built["textures"] == 3 * sum(l["textured"] for l in built["layers"]) \
+                and multiplies == len(built["multiply_layers"])
         # The profile promises a 16-bit grayscale heightmap and 8-bit grayscale weightmaps.
         report["ok"] = cave_ok and mat_ok and (
             bool(hm.get("size"))

@@ -92,10 +92,11 @@ pub use landform::{Fingerprint, GEOMORPHON_NAMES, SlopeStats, fingerprint, geomo
 pub use lava::{LavaParams, LavaResult, LavaVent, lava_flow};
 pub use masks::{
     Pattern, TerrainAction, aspect_mask, edge_fade, occlusion_mask, pattern_mask, terrain_action,
+    wet_ground,
 };
 pub use mesh::{
-    BakedMaps, GridMesh, MaterialLayer, MeshExportReport, MeshTopology, auto_step, bake_maps,
-    bake_maps_with, export_glb, export_mesh, export_mesh_lods, export_mesh_lods_with,
+    BakedMaps, Blend, GridMesh, MaterialLayer, MeshExportReport, MeshTopology, auto_step,
+    bake_maps, bake_maps_with, export_glb, export_mesh, export_mesh_lods, export_mesh_lods_with,
     export_mesh_lods_with_holes, export_mesh_with, export_mesh_with_holes, export_obj, export_ply,
     export_stl, export_usda, export_usdc, export_usdz, mesh_topology, write_usdc,
 };

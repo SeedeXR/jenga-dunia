@@ -16,7 +16,7 @@ namespace JengaDunia
     public static class Import
     {
         [Serializable] class Sidecar { public int[] size_px; public float[] range_m; public bool flip_y; public double[] spacing_m; }
-        [Serializable] class MaterialLayer { public string name; public string weightmap; public float[] albedo_srgb; public float roughness; public string detail_albedo; public string detail_normal; public string detail_mask; public float tile_m; }
+        [Serializable] class MaterialLayer { public string name; public string weightmap; public float[] albedo_srgb; public float roughness; public string detail_albedo; public string detail_normal; public string detail_mask; public float tile_m; public string blend; }
         [Serializable] class Materials { public MaterialLayer[] layers; }
         [Serializable] class TreeInst { public float x, y, z, nx, nz, yaw_deg, scale; }
         [Serializable] class Trees { public int count; public TreeInst[] instances; }
@@ -169,7 +169,8 @@ namespace JengaDunia
                 var matPath = Path.Combine(dir, "materials.json");
                 if (File.Exists(matPath))
                     foreach (var m in JsonUtility.FromJson<Materials>(File.ReadAllText(matPath)).layers)
-                        if (!string.IsNullOrEmpty(m.weightmap)) { colours[m.weightmap] = new Color(m.albedo_srgb[0], m.albedo_srgb[1], m.albedo_srgb[2]); if (!string.IsNullOrEmpty(m.detail_albedo)) details[m.weightmap] = m; }
+                        if (m.blend == "multiply") report.warnings.Add($"multiply layer {m.name} (tint / wetness) not applied: Unity's terrain shaders have no multiply layer (multiply_{m.name}.png is exported for a custom shader)");
+                        else if (!string.IsNullOrEmpty(m.weightmap)) { colours[m.weightmap] = new Color(m.albedo_srgb[0], m.albedo_srgb[1], m.albedo_srgb[2]); if (!string.IsNullOrEmpty(m.detail_albedo)) details[m.weightmap] = m; }
                 foreach (var f in Directory.GetFiles(dir, "weight_*.png")) layerFiles.Add(Path.GetFileName(f));
                 layerFiles.Sort();
                 if (!AssetDatabase.IsValidFolder("Assets/JengaDunia")) AssetDatabase.CreateFolder("Assets", "JengaDunia");

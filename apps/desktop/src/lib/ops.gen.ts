@@ -419,6 +419,8 @@ repetition, technique 3) — offsets, not rotations, so the normals stay valid. 
   "cliff"?: boolean;
 };
 
+export type Blend = "replace" | "multiply";
+
 export type MaterialSpec = {
   /** 0..1 mask layer that weights this material (omit for everywhere). */
   "mask"?: string | null;
@@ -440,6 +442,10 @@ engines; `detail` wins when both are given. */
 `cliff` — drawn by the viewport, written to the profiles' materials.json for the
 generated Unreal material; all off by default. */
   "tiling"?: Tiling;
+  /** `replace` (default) lerps towards this layer; `multiply` multiplies the colour and
+roughness beneath by lerp(1, this layer's, mask) — a tint, or wet ground (albedo
+[0.73, 0.73, 0.73] halves the reflectance, roughness 0.4 glosses). Flat colour only. */
+  "blend"?: Blend;
 };
 
 export type GraphAddCaveResult = {
@@ -2288,6 +2294,11 @@ included) — decode it in that frame, not in a displaced mesh's tangent space. 
   /** The first four detail layers' masks packed into an RGBA PNG at the map size (base64),
 for blending the tiles in a viewport; empty without details. */
   "detail_weights_png_base64"?: string;
+  /** The tint and wetness on top of the stack (sRGB RGB PNG at the map size, base64, white =
+none; a later replace layer covers an earlier multiply by its weight): a viewport's
+tiles replace the baked colour, so it multiplies them by this; empty without both
+details and multiply layers. */
+  "multiply_png_base64"?: string;
 };
 
 export type TexturesPackRequest = {
@@ -2963,6 +2974,14 @@ near-vertical falls, which need metre cells to show). */
   "threshold"?: number;
 };
 
+export type NodeParams_jd_hydrology_wet_ground_1 = {
+  /** How far along the ground the wet fades out from the water's edge (metres). */
+  "reach_m"?: number;
+  /** How far above the nearest water's surface it fades out (metres): the splash and capillary
+fringe — about a metre in sand and silt, more in clay. */
+  "rise_m"?: number;
+};
+
 export type NodeParams_jd_hydrology_wetland_1 = {
   /** Height above the nearest drainage up to which the ground is waterlogged, metres (> 0);
 5.3 = Nobre et al.'s field-optimised waterlogged class. */
@@ -3542,6 +3561,7 @@ export interface NodeKinds {
   "jd.hydrology.rivers@1": NodeParams_jd_hydrology_rivers_1;
   "jd.hydrology.sea_level@1": NodeParams_jd_hydrology_sea_level_1;
   "jd.hydrology.waterfalls@1": NodeParams_jd_hydrology_waterfalls_1;
+  "jd.hydrology.wet_ground@1": NodeParams_jd_hydrology_wet_ground_1;
   "jd.hydrology.wetland@1": NodeParams_jd_hydrology_wetland_1;
   "jd.hydrology.wetness@1": NodeParams_jd_hydrology_wetness_1;
   "jd.input.heightmap@1": NodeParams_jd_input_heightmap_1;

@@ -21,7 +21,7 @@ Owner, 2026-11-30: "do all 8" (after the Terrain3D comparison: TokisanGames/Terr
 | T1 | 2 | texture packer: `textures.pack` (albedo+height, Unity mask map MOHS, Unreal ORM, normal DX↔GL); texture sets take height/roughness/ao/metallic; profiles write the packs | done |
 | T2 | 1 | landscape materials: Unity URP/HDRP Terrain Lit with height blend (≤4 layers) + mask maps; Unreal generated landscape material (LandscapeLayerBlend, height blend) + layer infos; headless checks | done |
 | T3 | 3 | anti-tiling: detiling (per-cell rotation), two scales, macro variation, cliff projection — Studio shader, Unreal material, Blender material (box projection); Unity built-in: noted | done (Blender: baked maps never repeat — nothing to do) |
-| T4 | 4 | colour (tint) + wetness: wetness from water layers (+ paint), colour painting (`jd.paint.colour@1`), viewport darkening/gloss, exports (tint.png, wetness.png) to Unreal + Blender | todo |
+| T4 | 4 | colour (tint) + wetness: `blend: multiply` rows (tint = coloured, wet = grey 0.73 + roughness 0.4) masked by `jd.hydrology.wet_ground@1` or a painted mask; viewport + GLB baked, Unreal LandscapeLayerSample multiply, Unity warns | done (uncommitted until review-fix gates pass) |
 | T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | todo |
 | T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | todo |
 | T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | todo |
@@ -60,3 +60,17 @@ engine, docs, figures viewed, /code-review + /ponytail-review, gates, push after
   a broken snippet → 0, so the pass discriminates); (2) Studio's checkbox read "has a tiling
   object" while the engine writes zeros back on every row → every row showed ticked after a round
   trip and the first click turned it off (guide figure exposed it).
+- 2026-11-30 Review of T1–T3 (code-review medium): fixed cliff normals (colour/ORM only, both viewport
+  and Unreal), packs opt-in (`with_packs`: the viewport bake no longer encodes four extra PNGs per
+  tile), tiling validated at set_look and before any export file, flat albedo → height 128,
+  smoothness without a file refused, Unreal build() in place (delete_all_material_expressions, works
+  in 5.8), HLSL hash = viewport hash21. Gates also caught new RustSec advisories: rmcp 3.12, url
+  2.5.9, cookie 0.18.3; chrono (unmaintained, no upgrade) ignored in deny.toml. Flaky tests found
+  under load: Studio job-line test (now waits for the node label) and the Editor hydrology e2e
+  wire (passes alone; failed only while a Unity check ran beside the gates — never run engines
+  during gates). The Metal "334 instructions" is the same for every material: compiled-or-not only.
+- 2026-11-30 T4 design: one mode, `multiply`, instead of tint/wet modes — wet is a grey multiply.
+  sRGB multiplies like linear under a pure power law, so halved reflectance (Ångström sand 0.182 →
+  0.091) = 0.73. Multiply layers are not weightmaps (`multiply_<name>.png`) because engines
+  normalise paint layers. The viewport's tiles replace the baked colour, so terrain.textures
+  returns a `multiply` map (binding 16; tile sampler moved to 17) that tints them.
