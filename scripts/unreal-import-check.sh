@@ -32,6 +32,10 @@ if [ "$MODE" = mesh ]; then
 else
   REPORT="$DIR/jd-unreal-import.json"; rm -f "$REPORT"
   JD_PROFILE="$DIR" JD_OUT="$REPORT" "$UNREAL" "$PROJ/UnrealJD.uproject" -ExecutePythonScript="$ROOT/integrations/unreal/jd_import_check.py" -unattended -nop4 -nosplash -NullRHI -stdout > "$LOG" 2>&1
+  # Second pass with a real RHI: the landscape material must compile (NullRHI compiles nothing).
+  if [ -f "$DIR/materials.json" ] && grep -q '"weightmap": "weight_' "$DIR/materials.json"; then
+    JD_OUT="$REPORT" "$UNREAL" "$PROJ/UnrealJD.uproject" -ExecutePythonScript="$ROOT/integrations/unreal/jd_material_compile_check.py" -unattended -nop4 -nosplash -RenderOffscreen -stdout >> "$LOG" 2>&1
+  fi
 fi
 CODE=$?
 set -e

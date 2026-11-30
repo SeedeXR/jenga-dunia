@@ -416,6 +416,12 @@ struct Uniforms {
     /// The detail tiles' repeats across the world (east, north) for tiles 0–3; 0: no tile.
     detail_u: [f32; 4],
     detail_v: [f32; 4],
+    /// Tiles 0–3's anti-tiling: detile strength, macro variation strength, macro size (m), and
+    /// the tile's metres where cliff projection is on (0 = off).
+    detail_detile: [f32; 4],
+    detail_macro: [f32; 4],
+    detail_macro_m: [f32; 4],
+    detail_cliff: [f32; 4],
 }
 
 const SHADER: &str = r"
@@ -426,6 +432,7 @@ struct U {
     fog_color: vec4<f32>, fog: vec4<f32>, flags: vec4<f32>,
     time: vec4<f32>, waves: array<vec4<f32>, 6>,
     detail_u: vec4<f32>, detail_v: vec4<f32>,
+    detail_detile: vec4<f32>, detail_macro: vec4<f32>, detail_macro_m: vec4<f32>, detail_cliff: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var samp: sampler;
@@ -446,6 +453,63 @@ struct U {
 @group(0) @binding(14) var detail_n2: texture_2d<f32>;
 @group(0) @binding(15) var detail_n3: texture_2d<f32>;
 @group(0) @binding(16) var tile_samp: sampler;
+
+// Anti-tiling (the material rows' `tiling`). Value noise for slow variation.
+fn hash21(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(123.34, 456.21));
+    let r = q + dot(q, q + 45.32);
+    return fract(r.x * r.y);
+}
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+// One sample of a detail tile that hides its repetition: `detile` blends two copies offset by
+// slowly varying noise (Inigo Quilez's texture repetition, technique 3 — offsets, never rotations,
+// so normal tiles stay valid); on steep ground, with `cliff_m` > 0, the tile is projected from the
+// sides (tri-planar) at that many metres per repeat instead of stretched down the face. Explicit
+// gradients keep the extra samples seam-free and mip-correct.
+fn tile_sample(t: texture_2d<f32>, uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, detile: f32, cliff_m: f32) -> vec4<f32> {
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
+    var c = textureSampleGrad(t, tile_samp, uv, dx, dy);
+    if (detile > 0.0) {
+        let l = vnoise(uv * 1.3) * 8.0;
+        let ia = floor(l);
+        let f = l - ia;
+        let a = textureSampleGrad(t, tile_samp, uv + sin(vec2<f32>(3.0, 7.0) * ia) * detile, dx, dy);
+        let b = textureSampleGrad(t, tile_samp, uv + sin(vec2<f32>(3.0, 7.0) * (ia + 1.0)) * detile, dx, dy);
+        let d = a.rgb - b.rgb;
+        c = mix(a, b, smoothstep(0.2, 0.8, f - 0.1 * (d.x + d.y + d.z)));
+    }
+    if (cliff_m > 0.0) {
+        let px = world.zy / cliff_m;
+        let pz = world.xy / cliff_m;
+        let gx = vec4<f32>(dpdx(px), dpdy(px));
+        let gz = vec4<f32>(dpdx(pz), dpdy(pz));
+        let steep = 1.0 - smoothstep(0.55, 0.8, abs(n.y));
+        let sx = textureSampleGrad(t, tile_samp, px, gx.xy, gx.zw);
+        let sz = textureSampleGrad(t, tile_samp, pz, gz.xy, gz.zw);
+        let wx = abs(n.x) / (abs(n.x) + abs(n.z) + 1e-5);
+        c = mix(c, mix(sz, sx, wx), steep);
+    }
+    return c;
+}
+// Large-scale colour variation: ±25 % brightness at strength 1, over `size_m`.
+fn macro_var(c: vec3<f32>, world: vec3<f32>, strength: f32, size_m: f32) -> vec3<f32> {
+    if (strength <= 0.0) {
+        return c;
+    }
+    let p = world.xz / size_m;
+    let v = vnoise(p) * 0.65 + vnoise(p * 2.3 + 17.0) * 0.35;
+    return c * mix(1.0, 0.75 + 0.5 * v, strength);
+}
 
 const PI: f32 = 3.141592653589793;
 const RECIPROCAL_PI: f32 = 0.3183098861837907;
@@ -553,22 +617,22 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         if (u.detail_u.x > 0.0) {
             let w = textureSample(detail_weights, samp, i.uv);
             let r0 = i.uv * vec2<f32>(u.detail_u.x, u.detail_v.x);
-            albedo = mix(albedo, textureSample(detail_a0, tile_samp, r0).rgb, w.r);
-            nm = mix(nm, textureSample(detail_n0, tile_samp, r0).xyz, w.r);
+            albedo = mix(albedo, macro_var(tile_sample(detail_a0, r0, i.world, flat_n, u.detail_detile.x, u.detail_cliff.x).rgb, i.world, u.detail_macro.x, u.detail_macro_m.x), w.r);
+            nm = mix(nm, tile_sample(detail_n0, r0, i.world, flat_n, u.detail_detile.x, u.detail_cliff.x).xyz, w.r);
             if (u.detail_u.y > 0.0) {
                 let r1 = i.uv * vec2<f32>(u.detail_u.y, u.detail_v.y);
-                albedo = mix(albedo, textureSample(detail_a1, tile_samp, r1).rgb, w.g);
-                nm = mix(nm, textureSample(detail_n1, tile_samp, r1).xyz, w.g);
+                albedo = mix(albedo, macro_var(tile_sample(detail_a1, r1, i.world, flat_n, u.detail_detile.y, u.detail_cliff.y).rgb, i.world, u.detail_macro.y, u.detail_macro_m.y), w.g);
+                nm = mix(nm, tile_sample(detail_n1, r1, i.world, flat_n, u.detail_detile.y, u.detail_cliff.y).xyz, w.g);
             }
             if (u.detail_u.z > 0.0) {
                 let r2 = i.uv * vec2<f32>(u.detail_u.z, u.detail_v.z);
-                albedo = mix(albedo, textureSample(detail_a2, tile_samp, r2).rgb, w.b);
-                nm = mix(nm, textureSample(detail_n2, tile_samp, r2).xyz, w.b);
+                albedo = mix(albedo, macro_var(tile_sample(detail_a2, r2, i.world, flat_n, u.detail_detile.z, u.detail_cliff.z).rgb, i.world, u.detail_macro.z, u.detail_macro_m.z), w.b);
+                nm = mix(nm, tile_sample(detail_n2, r2, i.world, flat_n, u.detail_detile.z, u.detail_cliff.z).xyz, w.b);
             }
             if (u.detail_u.w > 0.0) {
                 let r3 = i.uv * vec2<f32>(u.detail_u.w, u.detail_v.w);
-                albedo = mix(albedo, textureSample(detail_a3, tile_samp, r3).rgb, w.a);
-                nm = mix(nm, textureSample(detail_n3, tile_samp, r3).xyz, w.a);
+                albedo = mix(albedo, macro_var(tile_sample(detail_a3, r3, i.world, flat_n, u.detail_detile.w, u.detail_cliff.w).rgb, i.world, u.detail_macro.w, u.detail_macro_m.w), w.a);
+                nm = mix(nm, tile_sample(detail_n3, r3, i.world, flat_n, u.detail_detile.w, u.detail_cliff.w).xyz, w.a);
             }
         }
         // Tangent space for the tiles: +x east (u), +y north (v), +z the macro normal.
@@ -1055,6 +1119,8 @@ pub struct Detail {
     pub normal: Image,
     /// Metres per repeat.
     pub tile_m: f32,
+    /// Anti-tiling: detile, macro variation, macro size (m; 0 = 50 × the tile), cliff (0 / 1).
+    pub tiling: [f32; 4],
 }
 
 /// What the viewport shows, for readouts and tests.
@@ -1626,6 +1692,7 @@ pub struct Viewport {
     maps_px: Option<[u32; 2]>,
     /// The detail tiles' metres per repeat (≤ 4; empty: none).
     detail_tiles: Vec<f32>,
+    detail_tiling: Vec<[f32; 4]>,
     emissive: bool,
     sky_px: Option<[u32; 2]>,
     dirty: bool,
@@ -1689,6 +1756,7 @@ impl Default for Viewport {
             post: Post::default(),
             maps_px: None,
             detail_tiles: Vec::new(),
+            detail_tiling: Vec::new(),
             emissive: false,
             sky_px: None,
             dirty: true,
@@ -1999,6 +2067,11 @@ impl Viewport {
             .as_ref()
             .filter(|m| m.detail_weights.is_some())
             .map(|m| m.details.iter().take(4).map(|d| d.tile_m).collect())
+            .unwrap_or_default();
+        self.detail_tiling = maps
+            .as_ref()
+            .filter(|m| m.detail_weights.is_some())
+            .map(|m| m.details.iter().take(4).map(|d| d.tiling).collect())
             .unwrap_or_default();
         self.emissive = maps.as_ref().is_some_and(|m| m.emissive.is_some());
         self.pending_maps = Some(maps);
@@ -2845,7 +2918,26 @@ impl Viewport {
             },
             detail_u: self.detail_repeats(0),
             detail_v: self.detail_repeats(1),
+            detail_detile: self.detail_param(|_, t| t[0]),
+            detail_macro: self.detail_param(|_, t| t[1]),
+            detail_macro_m: self
+                .detail_param(|tile, t| if t[2] > 0.0 { t[2] } else { 50.0 * tile }),
+            detail_cliff: self.detail_param(|tile, t| if t[3] > 0.0 { tile } else { 0.0 }),
         }
+    }
+
+    /// One anti-tiling parameter for tiles 0–3 from (tile metres, the tile's `tiling`).
+    fn detail_param(&self, f: impl Fn(f32, [f32; 4]) -> f32) -> [f32; 4] {
+        let mut r = [0.0; 4];
+        for (k, (tile, t)) in self
+            .detail_tiles
+            .iter()
+            .zip(&self.detail_tiling)
+            .enumerate()
+        {
+            r[k] = f(*tile, *t);
+        }
+        r
     }
 
     /// Tiles 0–3's repeats across the world along `axis` (extent ÷ tile metres; 0: no tile).

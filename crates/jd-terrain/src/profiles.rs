@@ -87,6 +87,8 @@ pub struct ProfileMaterial<'a> {
     pub detail: Option<crate::detail::Detail>,
     /// Image texture set (exported as the layer's tile when there is no procedural detail).
     pub texture: Option<std::sync::Arc<crate::detail::TextureSet>>,
+    /// How the tile hides its repetition (written to the manifest for the engines' materials).
+    pub tiling: crate::detail::Tiling,
 }
 
 /// Write the profile for `height` with `masks` (name, 0..1 field) as weightmaps.
@@ -158,6 +160,7 @@ pub fn export_profile_tiled(
                     emissive: m.emissive,
                     detail: m.detail,
                     texture: m.texture.clone(),
+                    tiling: m.tiling,
                 })
                 .collect();
             let cut_holes = holes
@@ -404,8 +407,8 @@ pub fn export_profile_with_holes(
                 "smoothness": 1.0 - m.roughness, "emissive": m.emissive,
             });
             let tile = match (&m.detail, &m.texture) {
-                (Some(d), _) => Some(crate::detail::bake_detail(d, m.albedo)?),
-                (None, Some(t)) => Some(t.tile()?),
+                (Some(d), _) => Some(crate::detail::bake_detail(d, m.albedo, m.roughness)?),
+                (None, Some(t)) => Some(t.tile(m.roughness)?),
                 (None, None) => None,
             };
             if let Some(tile) = tile {
@@ -419,7 +422,27 @@ pub fn export_profile_with_holes(
                 files.push(fn_.clone());
                 entry["detail_albedo"] = serde_json::json!(fa);
                 entry["detail_normal"] = serde_json::json!(fn_);
+                // Each engine's packing of the same set (linear data, import without sRGB).
+                let packs: &[(&str, &str, &Vec<u8>)] = match profile {
+                    EngineProfile::Unity => &[("detail_mask", "mask", &tile.packs.unity_mask)],
+                    EngineProfile::Unreal => &[
+                        (
+                            "detail_albedo_height",
+                            "albedo_height",
+                            &tile.packs.albedo_height,
+                        ),
+                        ("detail_orm", "orm", &tile.packs.unreal_orm),
+                    ],
+                };
+                for (key, suffix, bytes) in packs {
+                    let f = format!("detail_{}_{suffix}.png", m.name);
+                    std::fs::write(dir.join(&f), bytes)?;
+                    files.push(f.clone());
+                    entry[*key] = serde_json::json!(f);
+                }
                 entry["tile_m"] = serde_json::json!(tile.tile_m);
+                m.tiling.validate()?;
+                entry["tiling"] = serde_json::json!(m.tiling);
                 entry["detail_px"] = serde_json::json!(tile.px);
             }
             layers.push(entry);
@@ -428,7 +451,7 @@ pub fn export_profile_with_holes(
             .iter()
             .any(|m| m.detail.is_some() || m.texture.is_some())
         {
-            loss.push("detail tiles: `detail_<name>_albedo.png` (the colour with its grain) and `detail_<name>_normal.png` (tangent space, +Y up) repeat every `tile_m` metres — Unity: TerrainLayer diffuse + normal with tileSize = tile_m (the headless importer does this); Unreal: the layer's material samples them with UV × extent ÷ tile_m".to_owned());
+            loss.push("detail tiles: `detail_<name>_albedo.png` (the colour with its grain) and `detail_<name>_normal.png` (tangent space, +Y up) repeat every `tile_m` metres — Unity: TerrainLayer diffuse + normal + `detail_<name>_mask.png` as its mask map (R metallic, G AO, B height, A smoothness; URP/HDRP Terrain Lit reads it, and height-based blending its B) with tileSize = tile_m (the headless importer does this); Unreal: `detail_<name>_albedo_height.png` (A height, for LB_HeightBlend) and `detail_<name>_orm.png` (R AO, G roughness, B metallic) beside the normal, sampled with UV × extent ÷ tile_m".to_owned());
         } else {
             loss.push("flat colours: both engines paint terrain layers with textures, not colours — assign a texture per layer and use `albedo_srgb` as its tint, or give the layer a `detail`".to_owned());
         }
@@ -586,6 +609,7 @@ mod tests {
             emissive: [0.0; 3],
             detail: None,
             texture: None,
+            tiling: Default::default(),
         }];
         let r = export_profile_with_holes(
             EngineProfile::Unreal,
@@ -696,6 +720,7 @@ mod tests {
                 emissive: [0.0; 3],
                 detail: None,
                 texture: None,
+                tiling: Default::default(),
             },
             ProfileMaterial {
                 name: "snow".into(),
@@ -705,6 +730,7 @@ mod tests {
                 emissive: [0.0; 3],
                 detail: None,
                 texture: None,
+                tiling: Default::default(),
             },
         ];
         let dir = tempfile::tempdir().expect("tmp");
@@ -760,6 +786,7 @@ mod tests {
             emissive: [0.0; 3],
             detail: None,
             texture: None,
+            tiling: Default::default(),
         }];
         assert!(
             export_profile_with(

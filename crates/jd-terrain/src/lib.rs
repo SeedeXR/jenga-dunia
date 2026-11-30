@@ -14,7 +14,7 @@ pub mod coastal;
 pub mod debris;
 pub mod decimate;
 pub mod detail;
-pub use detail::TextureSet;
+pub use detail::{Packs, TextureFiles, TextureSet, Tiling};
 mod dist;
 pub mod droplet;
 pub mod export;

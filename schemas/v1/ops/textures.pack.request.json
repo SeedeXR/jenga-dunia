@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TexturesPack",
+  "description": "`textures.pack` params: a texture set's maps, packed the ways engines read them.",
+  "type": "object",
+  "properties": {
+    "texture": {
+      "description": "The maps (paths in the project's assets/ or absolute); `tile_m` is unused here.",
+      "$ref": "#/$defs/TextureSpec"
+    },
+    "roughness": {
+      "description": "Roughness where the set has no roughness map.",
+      "type": "number",
+      "format": "float",
+      "default": 0.800000011920929
+    },
+    "name": {
+      "description": "File-name stem: `<name>_albedo_height.png`, `_normal_roughness.png`, `_mask.png`\n(Unity), `_orm.png` (Unreal), `_normal.png` (OpenGL).",
+      "type": "string"
+    },
+    "dir": {
+      "description": "Output folder; relative paths land in the project's `exports/`.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "texture",
+    "name",
+    "dir"
+  ],
+  "$defs": {
+    "TextureSpec": {
+      "description": "An image texture set for a material layer.",
+      "type": "object",
+      "properties": {
+        "albedo": {
+          "description": "Tileable albedo PNG (sRGB) in the project's assets/ (or an absolute path).",
+          "type": "string"
+        },
+        "normal": {
+          "description": "Tangent-space normal (OpenGL, +Y up), optional.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "normal_directx": {
+          "description": "The normal is DirectX (−Y: Unreal, 3ds Max, CryEngine): its green is flipped on load.",
+          "type": "boolean",
+          "default": false
+        },
+        "height": {
+          "description": "Height map (mid-grey = the mean surface), optional: engines' height-based blending.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "roughness": {
+          "description": "Roughness map, optional (else the layer's roughness).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ao": {
+          "description": "Ambient occlusion map, optional (else open).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "metallic": {
+          "description": "Metallic map, optional (else 0).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "smoothness": {
+          "description": "The `roughness` file holds smoothness (Unity's convention): inverted on load.",
+          "type": "boolean",
+          "default": false
+        },
+        "height_from_albedo": {
+          "description": "No height file: derive height from the albedo's luminance, stretched to the full range.",
+          "type": "boolean",
+          "default": false
+        },
+        "tile_m": {
+          "description": "Metres per repeat.",
+          "type": "number",
+          "format": "float"
+        },
+        "px": {
+          "description": "Exported tile side in pixels (16..=4096; the images are resampled to it).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 1024
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "albedo",
+        "tile_m"
+      ]
+    }
+  }
+}

@@ -30,6 +30,10 @@ the report says so.
 Verified on Unity 6000.4.8f1 (macOS) with the acceptance world — see `docs/user/cli-quickstart.md`.
 MIT, like the rest of the repository.
 
+## Terrain material and height-based blending
+
+Layers with a texture set or grain carry a mask map (`detail_<name>_mask.png`: R metallic, G ambient occlusion, B height, A smoothness), which `JengaDunia.Import.Run` assigns as the TerrainLayer's mask map. The terrain then gets a material for the active render pipeline: **URP** → `Universal Render Pipeline/Terrain/Lit`, **HDRP** → `HDRP/TerrainLit`, with **height-based blending** on (it reads each layer's mask-map B; Unity applies it to at most 4 layers, so more layers leave it off with a warning) and a 0.25 height transition. The **built-in** pipeline has no height-based blending and ignores mask maps: the importer keeps Unity's default terrain material and says so. Checked headlessly on Unity 6000.4.8f1: `scripts/unity-import-check.sh <dir>` (built-in: `pipeline: built-in`, mask map assigned) and `scripts/unity-import-check.sh --urp <dir>` (URP 17.4 installed offline from the editor's bundled packages: `terrain_shader: Universal Render Pipeline/Terrain/Lit`, `height_blend: true` read back from the material's `_TERRAIN_BLEND_HEIGHT` keyword). HDRP is wired the same way but not checked headlessly.
+
 ## Caves
 
 A profile exported with `caves: true` carries `cave_<n>.fbx` and `caves.json`. `JengaDunia.Import.Run` imports each cave with mesh colliders and places it at rotation Y = 180° and the terrain's centre (the FBX is in the terrain export's frame: x east, y up, z south, centred), then checks every entrance in `caves.json` lies within a few metres of the placed mesh (`cave_entrance_max_dist_m` in the report; 2.25 m on the test mine). The mouths open through `holes.png` (`SetHoles`); in URP, enable Terrain Holes in the URP asset or they vanish in builds.

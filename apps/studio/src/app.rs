@@ -1912,6 +1912,23 @@ impl StudioApp {
                         ui.data_mut(|d| d.insert_temp(id, tile));
                     }
                 }
+                if detail || !m["texture"].is_null() {
+                    // On when any of its settings is (the engine writes the zeros back when it is off).
+                    let t = &m["tiling"];
+                    let mut anti = t["detile"].as_f64().unwrap_or(0.0) > 0.0
+                        || t["macro_variation"].as_f64().unwrap_or(0.0) > 0.0
+                        || t["cliff"].as_bool().unwrap_or(false);
+                    if look::checkbox(ui, &mut anti, &format!("Material {} anti-tiling", i + 1))
+                        .on_hover_text("Hide the tile's repetition: two offset copies blended by slow noise, large-scale colour variation, and projection from the sides on cliffs (the material's `tiling`; the generated Unreal material does the same)")
+                        .changed()
+                    {
+                        if anti {
+                            m["tiling"] = json!({ "detile": 0.6, "macro_variation": 0.3, "cliff": true });
+                        } else if let Some(o) = m.as_object_mut() {
+                            o.remove("tiling");
+                        }
+                    }
+                }
                 let x = look::button(ui, None, "×", false, true).on_hover_text("Remove this layer");
                 x.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, format!("Remove material {}", i + 1))
@@ -4609,6 +4626,18 @@ impl StudioApp {
                                     albedo: png("albedo_png_base64")?,
                                     normal: png("normal_png_base64")?,
                                     tile_m: d["tile_m"].as_f64().unwrap_or(0.0) as f32,
+                                    tiling: {
+                                        let t = &d["tiling"];
+                                        let f = |k: &str| t[k].as_f64().unwrap_or(0.0) as f32;
+                                        [
+                                            f("detile"),
+                                            f("macro_variation"),
+                                            f("macro_m"),
+                                            f32::from(u8::from(
+                                                t["cliff"].as_bool().unwrap_or(false),
+                                            )),
+                                        ]
+                                    },
                                 })
                             })
                             .collect::<Result<_, String>>()?,

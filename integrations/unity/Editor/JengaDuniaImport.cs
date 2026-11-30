@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -15,7 +16,7 @@ namespace JengaDunia
     public static class Import
     {
         [Serializable] class Sidecar { public int[] size_px; public float[] range_m; public bool flip_y; public double[] spacing_m; }
-        [Serializable] class MaterialLayer { public string name; public string weightmap; public float[] albedo_srgb; public float roughness; public string detail_albedo; public string detail_normal; public float tile_m; }
+        [Serializable] class MaterialLayer { public string name; public string weightmap; public float[] albedo_srgb; public float roughness; public string detail_albedo; public string detail_normal; public string detail_mask; public float tile_m; }
         [Serializable] class Materials { public MaterialLayer[] layers; }
         [Serializable] class TreeInst { public float x, y, z, nx, nz, yaw_deg, scale; }
         [Serializable] class Trees { public int count; public TreeInst[] instances; }
@@ -24,8 +25,52 @@ namespace JengaDunia
         [Serializable] class WaterDoc { public float[] probe; public string[] layers; }
         [Serializable] class Report
         {
-            public string unity, dir; public int heightmap_resolution, source_px, alphamap_layers, trees, holes, caves, cave_triangles, water_triangles; public float cave_entrance_max_dist_m, water_probe_dist_m;
+            public string unity, dir; public int heightmap_resolution, source_px, alphamap_layers, trees, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
+        }
+
+        /// The terrain material for the active render pipeline: URP / HDRP Terrain Lit with height-based
+        /// blending — it reads each layer's mask map B (height) — when there are 4 layers or fewer (Unity
+        /// ignores it above); null on the built-in pipeline, which has no height-based blending.
+        static Material TerrainMaterial(int layers, bool masks, Report report)
+        {
+            var rp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+            report.pipeline = rp == null ? "built-in" : rp.GetType().Name;
+            string shaderName = rp == null ? null
+                : report.pipeline.Contains("Universal") ? "Universal Render Pipeline/Terrain/Lit"
+                : report.pipeline.Contains("HDRenderPipeline") ? "HDRP/TerrainLit" : null;
+            if (shaderName == null)
+            {
+                report.warnings.Add($"{report.pipeline} render pipeline: Unity's default terrain material (no height-based blending, mask maps unused) — URP or HDRP Terrain Lit reads them");
+                return null;
+            }
+            var shader = Shader.Find(shaderName) ?? throw new Exception($"shader {shaderName} not found");
+            var mat = new Material(shader) { name = "JD Terrain" };
+            var blend = masks && layers <= 4;
+            mat.SetFloat("_EnableHeightBlend", blend ? 1f : 0f);
+            if (blend) mat.EnableKeyword("_TERRAIN_BLEND_HEIGHT");
+            report.height_blend = mat.IsKeywordEnabled("_TERRAIN_BLEND_HEIGHT") && mat.GetFloat("_EnableHeightBlend") > 0.5f;
+            mat.SetFloat("_HeightTransition", 0.25f);
+            if (masks && layers > 4) report.warnings.Add($"{layers} layers: Unity's height-based blending takes at most 4, so it is off");
+            report.terrain_shader = shaderName;
+            AssetDatabase.CreateAsset(mat, "Assets/JengaDunia/TerrainLit.mat");
+            return mat;
+        }
+
+        /// Make URP the project's pipeline (a URP Asset at Assets/JengaDunia-URP.asset) — the headless
+        /// check's `--urp` mode; by reflection, so this script compiles without URP installed.
+        static void UseUrp()
+        {
+            var t = Type.GetType("UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset, Unity.RenderPipelines.Universal.Runtime")
+                ?? throw new Exception("URP is not installed in this project");
+            var create = t.GetMethod("Create", BindingFlags.Public | BindingFlags.Static) ?? throw new Exception("UniversalRenderPipelineAsset.Create not found");
+            var args = new object[create.GetParameters().Length];
+            var asset = (UnityEngine.Rendering.RenderPipelineAsset)create.Invoke(null, args);
+            if (!AssetDatabase.IsValidFolder("Assets/JengaDunia")) AssetDatabase.CreateFolder("Assets", "JengaDunia");
+            AssetDatabase.CreateAsset(asset, "Assets/JengaDunia-URP.asset");
+            UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline = asset;
+            QualitySettings.renderPipeline = asset;
+            AssetDatabase.SaveAssets();
         }
 
         static string Arg(string name, string fallback = null)
@@ -88,6 +133,7 @@ namespace JengaDunia
             {
                 var dir = Arg("-jdDir") ?? throw new Exception("-jdDir <profile directory> is required");
                 report.dir = dir;
+                if (Arg("-jdUrp") != null) UseUrp();
                 var side = JsonUtility.FromJson<Sidecar>(File.ReadAllText(Path.Combine(dir, "heightmap.r16.jd-height.json")));
                 int w = side.size_px[0], h = side.size_px[1];
                 report.source_px = w;
@@ -126,7 +172,7 @@ namespace JengaDunia
                         if (!string.IsNullOrEmpty(m.weightmap)) { colours[m.weightmap] = new Color(m.albedo_srgb[0], m.albedo_srgb[1], m.albedo_srgb[2]); if (!string.IsNullOrEmpty(m.detail_albedo)) details[m.weightmap] = m; }
                 foreach (var f in Directory.GetFiles(dir, "weight_*.png")) layerFiles.Add(Path.GetFileName(f));
                 layerFiles.Sort();
-                AssetDatabase.CreateFolder("Assets", "JengaDunia");
+                if (!AssetDatabase.IsValidFolder("Assets/JengaDunia")) AssetDatabase.CreateFolder("Assets", "JengaDunia");
                 var layers = new List<TerrainLayer>();
                 var weights = new List<Texture2D>();
                 var layerDetail = new List<string>(); var layerTile = new List<float>();
@@ -149,6 +195,16 @@ namespace JengaDunia
                         AssetDatabase.CreateAsset(albedo, $"Assets/JengaDunia/{f}.detail-albedo.asset");
                         AssetDatabase.CreateAsset(normal, $"Assets/JengaDunia/{f}.detail-normal.asset");
                         layer = new TerrainLayer { diffuseTexture = albedo, normalMapTexture = normal, normalScale = 1f, tileSize = new Vector2(d.tile_m, d.tile_m), name = f };
+                        // The mask map (linear): R metallic, G AO, B height, A smoothness — URP/HDRP Terrain Lit reads it.
+                        if (!string.IsNullOrEmpty(d.detail_mask) && File.Exists(Path.Combine(dir, d.detail_mask)))
+                        {
+                            var mask = new Texture2D(2, 2, TextureFormat.RGBA32, true, true);
+                            if (!ImageConversion.LoadImage(mask, File.ReadAllBytes(Path.Combine(dir, d.detail_mask)))) throw new Exception($"cannot decode {d.detail_mask}");
+                            mask.wrapMode = TextureWrapMode.Repeat;
+                            AssetDatabase.CreateAsset(mask, $"Assets/JengaDunia/{f}.detail-mask.asset");
+                            layer.maskMapTexture = mask;
+                            report.mask_maps++;
+                        }
                         layerDetail.Add(d.detail_albedo); layerTile.Add(d.tile_m);
                     }
                     else
@@ -235,6 +291,8 @@ namespace JengaDunia
                 UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");
                 AssetDatabase.SaveAssets();
                 var terrain = go.GetComponent<Terrain>();
+                var mat = TerrainMaterial(data.terrainLayers.Length, report.mask_maps > 0, report);
+                if (mat != null) { terrain.materialTemplate = mat; UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity"); }
                 float mn = float.MaxValue, mx = float.MinValue;
                 for (var y = 0; y < res; y += Math.Max(1, res / 64))
                     for (var x = 0; x < res; x += Math.Max(1, res / 64))

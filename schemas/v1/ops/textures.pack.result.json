@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PackedTextures",
+  "description": "`textures.pack` result.",
+  "type": "object",
+  "properties": {
+    "dir": {
+      "description": "The folder written to.",
+      "type": "string"
+    },
+    "files": {
+      "description": "Files written, in the order above.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "px": {
+      "description": "Side of every file, pixels.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "dir",
+    "files",
+    "px"
+  ]
+}

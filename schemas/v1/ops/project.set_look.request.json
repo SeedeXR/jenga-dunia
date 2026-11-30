@@ -107,6 +107,16 @@
             }
           ],
           "default": null
+        },
+        "tiling": {
+          "description": "How the tile hides its repetition: `detile` and `macro_variation` (0..1), `macro_m`,\n`cliff` — drawn by the viewport, written to the profiles' materials.json for the\ngenerated Unreal material; all off by default.",
+          "$ref": "#/$defs/Tiling",
+          "default": {
+            "detile": 0.0,
+            "macro_variation": 0.0,
+            "macro_m": 0.0,
+            "cliff": false
+          }
         }
       },
       "additionalProperties": false,
@@ -169,12 +179,59 @@
           "type": "string"
         },
         "normal": {
-          "description": "Tangent-space normal PNG (+Y up), optional.",
+          "description": "Tangent-space normal (OpenGL, +Y up), optional.",
           "type": [
             "string",
             "null"
           ],
           "default": null
+        },
+        "normal_directx": {
+          "description": "The normal is DirectX (−Y: Unreal, 3ds Max, CryEngine): its green is flipped on load.",
+          "type": "boolean",
+          "default": false
+        },
+        "height": {
+          "description": "Height map (mid-grey = the mean surface), optional: engines' height-based blending.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "roughness": {
+          "description": "Roughness map, optional (else the layer's roughness).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ao": {
+          "description": "Ambient occlusion map, optional (else open).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "metallic": {
+          "description": "Metallic map, optional (else 0).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "smoothness": {
+          "description": "The `roughness` file holds smoothness (Unity's convention): inverted on load.",
+          "type": "boolean",
+          "default": false
+        },
+        "height_from_albedo": {
+          "description": "No height file: derive height from the albedo's luminance, stretched to the full range.",
+          "type": "boolean",
+          "default": false
         },
         "tile_m": {
           "description": "Metres per repeat.",
@@ -194,6 +251,36 @@
         "albedo",
         "tile_m"
       ]
+    },
+    "Tiling": {
+      "description": "How a layer's tile hides its repetition (Terrain3D's detiling and macro variation, projection on\ncliffs), for the viewport and the generated Unreal material; all off by default. Blender gets\nunique baked maps (nothing repeats); Unity's terrain shaders need a custom shader for these.",
+      "type": "object",
+      "properties": {
+        "detile": {
+          "description": "0..1: blend two offset copies of the tile picked by slow noise (Inigo Quilez's texture\nrepetition, technique 3) — offsets, not rotations, so the normals stay valid.",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "macro_variation": {
+          "description": "0..1: large-scale colour variation over the tile (±25 % brightness at 1).",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "macro_m": {
+          "description": "Size of that variation, metres (0 = 50 × the tile).",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "cliff": {
+          "description": "Project the tile from the sides on steep ground (tri-planar), so cliffs are not stretched.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     },
     "ScatterLook": {
       "description": "Scatter settings of the look.",

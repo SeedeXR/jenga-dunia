@@ -1980,6 +1980,7 @@ pub mod graph {
             emissive,
             detail: None,
             texture: None,
+            tiling: Default::default(),
         }
     }
 
@@ -5017,6 +5018,97 @@ pub mod graph {
         }
 
         #[test]
+        fn texture_sets_pack_per_engine_on_their_own_and_in_the_engine_profiles() {
+            use crate::envelope::Status;
+            let reg = Registry::with_builtins();
+            let dir = tempfile::tempdir().expect("tmp");
+            let ctx = Context::default();
+            let world = jd_types::WorldSettings {
+                resolution_px: [64, 64],
+                extent_m: [640.0, 640.0],
+                tile_size: 64,
+                halo: 0,
+                ..Default::default()
+            };
+            call(
+                &reg,
+                &ctx,
+                "project.create",
+                serde_json::json!({ "path": dir.path().join("t.jdproj"), "name": "T", "world": world }),
+            );
+            call(&reg, &ctx, "graph.evaluate", serde_json::json!({}));
+            let assets = dir.path().join("t.jdproj/assets");
+            std::fs::create_dir_all(&assets).expect("assets");
+            image::RgbImage::from_pixel(8, 8, image::Rgb([120, 110, 90]))
+                .save(assets.join("rock.png"))
+                .expect("save");
+            image::GrayImage::from_pixel(8, 8, image::Luma([70]))
+                .save(assets.join("rock_h.png"))
+                .expect("save");
+            let texture = serde_json::json!({ "albedo": "rock.png", "height": "rock_h.png", "tile_m": 4.0, "px": 32 });
+            let r = call(
+                &reg,
+                &ctx,
+                "textures.pack",
+                serde_json::json!({ "texture": texture, "name": "rock", "dir": "packs" }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            let files: Vec<String> =
+                serde_json::from_value(r.result.expect("result")["files"].clone()).expect("files");
+            assert_eq!(
+                files,
+                [
+                    "rock_albedo_height.png",
+                    "rock_normal_roughness.png",
+                    "rock_mask.png",
+                    "rock_orm.png",
+                    "rock_normal.png"
+                ]
+            );
+            let mask = image::open(dir.path().join("t.jdproj/exports/packs/rock_mask.png"))
+                .expect("png")
+                .to_rgba8();
+            assert_eq!(
+                (mask.width(), mask.get_pixel(1, 1).0[2]),
+                (32, 70),
+                "B = height"
+            );
+            let bad = call(
+                &reg,
+                &ctx,
+                "textures.pack",
+                serde_json::json!({ "texture": texture, "name": "../x", "dir": "packs" }),
+            );
+            assert_eq!(bad.status, Status::Error);
+            // The profiles write each engine's packing beside the albedo and normal tiles.
+            let materials = serde_json::json!([{ "albedo": [0.5, 0.5, 0.5], "roughness": 0.8, "texture": texture }]);
+            for (profile, packs) in [
+                ("unity", vec!["detail_material_0_mask.png"]),
+                (
+                    "unreal",
+                    vec![
+                        "detail_material_0_albedo_height.png",
+                        "detail_material_0_orm.png",
+                    ],
+                ),
+            ] {
+                let r = call(
+                    &reg,
+                    &ctx,
+                    "terrain.export_profile",
+                    serde_json::json!({ "profile": profile, "dir": profile, "materials": materials }),
+                );
+                assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+                let files: Vec<String> =
+                    serde_json::from_value(r.result.expect("report")["files"].clone())
+                        .expect("files");
+                for f in packs {
+                    assert!(files.iter().any(|x| x == f), "{profile}: {f} in {files:?}");
+                }
+            }
+        }
+
+        #[test]
         fn the_projects_water_exports_as_a_mesh_and_travels_with_the_engine_profiles() {
             use crate::envelope::Status;
             let reg = Registry::with_builtins();
@@ -6275,6 +6367,35 @@ pub mod terrain {
         pub displacement_scale_m: f32,
     }
 
+    /// `textures.pack` params: a texture set's maps, packed the ways engines read them.
+    #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct TexturesPack {
+        /// The maps (paths in the project's assets/ or absolute); `tile_m` is unused here.
+        pub texture: TextureSpec,
+        /// Roughness where the set has no roughness map.
+        #[serde(default = "default_pack_roughness")]
+        pub roughness: f32,
+        /// File-name stem: `<name>_albedo_height.png`, `_normal_roughness.png`, `_mask.png`
+        /// (Unity), `_orm.png` (Unreal), `_normal.png` (OpenGL).
+        pub name: String,
+        /// Output folder; relative paths land in the project's `exports/`.
+        pub dir: PathBuf,
+    }
+    fn default_pack_roughness() -> f32 {
+        0.8
+    }
+    /// `textures.pack` result.
+    #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct PackedTextures {
+        /// The folder written to.
+        pub dir: PathBuf,
+        /// Files written, in the order above.
+        pub files: Vec<String>,
+        /// Side of every file, pixels.
+        pub px: u32,
+    }
+
     /// `terrain.textures` params.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -6316,6 +6437,11 @@ pub mod terrain {
         /// engines; `detail` wins when both are given.
         #[serde(default)]
         pub texture: Option<TextureSpec>,
+        /// How the tile hides its repetition: `detile` and `macro_variation` (0..1), `macro_m`,
+        /// `cliff` — drawn by the viewport, written to the profiles' materials.json for the
+        /// generated Unreal material; all off by default.
+        #[serde(default)]
+        pub tiling: jd_terrain::Tiling,
     }
 
     /// An image texture set for a material layer.
@@ -6324,9 +6450,30 @@ pub mod terrain {
     pub struct TextureSpec {
         /// Tileable albedo PNG (sRGB) in the project's assets/ (or an absolute path).
         pub albedo: PathBuf,
-        /// Tangent-space normal PNG (+Y up), optional.
+        /// Tangent-space normal (OpenGL, +Y up), optional.
         #[serde(default)]
         pub normal: Option<PathBuf>,
+        /// The normal is DirectX (−Y: Unreal, 3ds Max, CryEngine): its green is flipped on load.
+        #[serde(default)]
+        pub normal_directx: bool,
+        /// Height map (mid-grey = the mean surface), optional: engines' height-based blending.
+        #[serde(default)]
+        pub height: Option<PathBuf>,
+        /// Roughness map, optional (else the layer's roughness).
+        #[serde(default)]
+        pub roughness: Option<PathBuf>,
+        /// Ambient occlusion map, optional (else open).
+        #[serde(default)]
+        pub ao: Option<PathBuf>,
+        /// Metallic map, optional (else 0).
+        #[serde(default)]
+        pub metallic: Option<PathBuf>,
+        /// The `roughness` file holds smoothness (Unity's convention): inverted on load.
+        #[serde(default)]
+        pub smoothness: bool,
+        /// No height file: derive height from the albedo's luminance, stretched to the full range.
+        #[serde(default)]
+        pub height_from_albedo: bool,
         /// Metres per repeat.
         pub tile_m: f32,
         /// Exported tile side in pixels (16..=4096; the images are resampled to it).
@@ -6387,9 +6534,30 @@ pub mod terrain {
                     proj.root().join("assets").join(f)
                 }
             };
-            Ok((asset(&t.albedo), t.normal.as_ref().map(asset)))
+            Ok([
+                Some(asset(&t.albedo)),
+                t.normal.as_ref().map(asset),
+                t.height.as_ref().map(asset),
+                t.roughness.as_ref().map(asset),
+                t.ao.as_ref().map(asset),
+                t.metallic.as_ref().map(asset),
+            ])
         })?;
-        let set = jd_terrain::TextureSet::load(&under.0, under.1.as_deref(), t.tile_m, t.px)?;
+        let [Some(albedo), normal, height, roughness, ao, metallic] = &under else {
+            return Err(JdError::invalid("texture.albedo", "required"));
+        };
+        let files = jd_terrain::TextureFiles {
+            albedo,
+            normal: normal.as_deref(),
+            normal_directx: t.normal_directx,
+            height: height.as_deref(),
+            roughness: roughness.as_deref(),
+            ao: ao.as_deref(),
+            metallic: metallic.as_deref(),
+            smoothness: t.smoothness,
+            height_from_albedo: t.height_from_albedo,
+        };
+        let set = jd_terrain::TextureSet::load(files, t.tile_m, t.px)?;
         Ok(Some(std::sync::Arc::new(set)))
     }
 
@@ -6512,6 +6680,8 @@ pub mod terrain {
         pub albedo_png_base64: String,
         /// The tangent-space normal tile (PNG, base64).
         pub normal_png_base64: String,
+        /// The layer's anti-tiling settings.
+        pub tiling: jd_terrain::Tiling,
     }
 
     fn default_roughness() -> f64 {
@@ -6878,6 +7048,33 @@ pub mod terrain {
                 ))
             },
         );
+        r.register::<TexturesPack, PackedTextures, _>(
+            "textures.pack",
+            "Channel-pack a texture set's maps (albedo, normal — DirectX normals flipped to OpenGL with `normal_directx` — height, roughness, ambient occlusion, metallic) the ways engines read them: `<name>_albedo_height.png` + `_normal_roughness.png` (Terrain3D's two files), `_mask.png` (Unity TerrainLayer mask map: R metallic, G AO, B height, A smoothness), `_orm.png` (Unreal: R AO, G roughness, B metallic) and `_normal.png`, all `texture.px` square; missing maps default to mid height, `roughness`, open AO, no metal",
+            Scope::Export,
+            |ctx, p| {
+                if !(p.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && !p.name.is_empty()) {
+                    return Err(JdError::invalid("name", "letters, digits, '_' and '-' only"));
+                }
+                let set = texture_of(ctx, &Some(p.texture.clone()))?.ok_or_else(|| JdError::invalid("texture", "required"))?;
+                let tile = set.tile(p.roughness)?;
+                let dir = ctx.with_project(|proj| Ok(if p.dir.is_absolute() { p.dir.clone() } else { proj.root().join("exports").join(&p.dir) }))?;
+                std::fs::create_dir_all(&dir)?;
+                let mut files = Vec::new();
+                for (suffix, bytes) in [
+                    ("albedo_height", &tile.packs.albedo_height),
+                    ("normal_roughness", &tile.packs.normal_roughness),
+                    ("mask", &tile.packs.unity_mask),
+                    ("orm", &tile.packs.unreal_orm),
+                    ("normal", &tile.normal),
+                ] {
+                    let f = format!("{}_{suffix}.png", p.name);
+                    std::fs::write(dir.join(&f), bytes)?;
+                    files.push(f);
+                }
+                Ok((PackedTextures { dir, files, px: tile.px }, Vec::new()))
+            },
+        );
         r.register::<TerrainTextures, TexturesResult, _>(
             "terrain.textures",
             "Bake the material maps of a layer — albedo, normal, roughness — as PNGs (base64) for viewers. The normal map is the terrain's own normal against flat ground (+X east, +Y north, +Z up; slope included): decode it in that frame, not a mesh's tangent space (on a displaced mesh that counts the slope twice). For a mesh in an engine or DCC use terrain.export_mesh, whose GLB normal map is written against that mesh",
@@ -6891,6 +7088,9 @@ pub mod terrain {
                 ctx.with_layer(&p.layer, |hf| {
                     use base64::Engine as _;
                     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+                    for m in &p.materials {
+                        m.tiling.validate()?;
+                    }
                     let maps = jd_terrain::bake_maps_with(hf, extent, p.max_px, &layers)?;
                     Ok((
                         TexturesResult {
@@ -6900,7 +7100,7 @@ pub mod terrain {
                             normal_png_base64: b64(&maps.normal),
                             roughness_png_base64: b64(&maps.roughness),
                             emissive_png_base64: maps.emissive.as_deref().map(b64),
-                            details: maps.details.iter().map(|(k, t)| DetailOut { layer: *k, mask: p.materials[*k].mask.clone(), tile_m: t.tile_m, px: t.px, albedo_png_base64: b64(&t.albedo), normal_png_base64: b64(&t.normal) }).collect(),
+                            details: maps.details.iter().map(|(k, t)| DetailOut { layer: *k, mask: p.materials[*k].mask.clone(), tile_m: t.tile_m, px: t.px, albedo_png_base64: b64(&t.albedo), normal_png_base64: b64(&t.normal), tiling: p.materials[*k].tiling }).collect(),
                             detail_weights_png_base64: maps.detail_weights.as_deref().map(b64).unwrap_or_default(),
                         },
                         Vec::new(),
@@ -7033,7 +7233,7 @@ pub mod terrain {
                     .zip(&mat_fields)
                     .zip(&textures)
                     .enumerate()
-                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: m.mask.clone().unwrap_or_else(|| format!("material_{i}")), mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone() })
+                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: m.mask.clone().unwrap_or_else(|| format!("material_{i}")), mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone(), tiling: m.tiling })
                     .collect();
                 let geo = ctx.with_project(|proj| {
                     let w = &proj.doc.world;

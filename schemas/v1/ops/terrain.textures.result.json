@@ -92,6 +92,10 @@
         "normal_png_base64": {
           "description": "The tangent-space normal tile (PNG, base64).",
           "type": "string"
+        },
+        "tiling": {
+          "description": "The layer's anti-tiling settings.",
+          "$ref": "#/$defs/Tiling"
         }
       },
       "required": [
@@ -99,8 +103,39 @@
         "tile_m",
         "px",
         "albedo_png_base64",
-        "normal_png_base64"
+        "normal_png_base64",
+        "tiling"
       ]
+    },
+    "Tiling": {
+      "description": "How a layer's tile hides its repetition (Terrain3D's detiling and macro variation, projection on\ncliffs), for the viewport and the generated Unreal material; all off by default. Blender gets\nunique baked maps (nothing repeats); Unity's terrain shaders need a custom shader for these.",
+      "type": "object",
+      "properties": {
+        "detile": {
+          "description": "0..1: blend two offset copies of the tile picked by slow noise (Inigo Quilez's texture\nrepetition, technique 3) — offsets, not rotations, so the normals stay valid.",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "macro_variation": {
+          "description": "0..1: large-scale colour variation over the tile (±25 % brightness at 1).",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "macro_m": {
+          "description": "Size of that variation, metres (0 = 50 × the tile).",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "cliff": {
+          "description": "Project the tile from the sides on steep ground (tri-planar), so cliffs are not stretched.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

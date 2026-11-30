@@ -345,6 +345,11 @@
     "scope": "project-read"
   },
   {
+    "id": "textures.pack",
+    "description": "Channel-pack a texture set's maps (albedo, normal — DirectX normals flipped to OpenGL with `normal_directx` — height, roughness, ambient occlusion, metallic) the ways engines read them: `<name>_albedo_height.png` + `_normal_roughness.png` (Terrain3D's two files), `_mask.png` (Unity TerrainLayer mask map: R metallic, G AO, B height, A smoothness), `_orm.png` (Unreal: R AO, G roughness, B metallic) and `_normal.png`, all `texture.px` square; missing maps default to mid height, `roughness`, open AO, no metal",
+    "scope": "export"
+  },
+  {
     "id": "timeline.export",
     "description": "Evaluate the graph at evenly spaced timeline positions and write one heightmap per frame (keyframed parameters animate; the project's own time is untouched)",
     "scope": "export"

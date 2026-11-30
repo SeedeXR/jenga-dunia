@@ -687,6 +687,21 @@ fn guide_layers_caves_and_materials() {
             Callout("Material 1 tile (m)", ""),
         ],
     );
+    // The same view with the tile's repetition hidden (detile, macro variation, cliff projection).
+    show(&mut h, "Material 1 anti-tiling");
+    h.get_by_label("Material 1 anti-tiling").click();
+    h.run_steps(1);
+    settle(&mut h, |_| {
+        ok(&probe, "project.info", json!({}))["look"]["materials"][0]["tiling"]["detile"]
+            .as_f64()
+            .is_some_and(|d| (d - 0.6).abs() < 1e-6)
+    });
+    settle(&mut h, |_| true);
+    shot(
+        &mut h,
+        "desktop-materials-anti-tiling",
+        &[Callout("Material 1 anti-tiling", "")],
+    );
 
     // Timeline growth: a population placed on the height, grown to t = 1.
     let dir = tempfile::tempdir().unwrap();

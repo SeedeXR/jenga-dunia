@@ -190,6 +190,7 @@ fn detail_tiles_blend_over_the_maps_by_their_weights() {
         albedo: checker,
         normal: flat(8, [128, 128, 255, 255]),
         tile_m: 64.0,
+        tiling: [0.0; 4],
     };
     let shot = |h: &mut Harness<'static, StudioApp>, m: Maps| {
         h.state_mut().viewport.set_maps(Some(m));
@@ -207,7 +208,23 @@ fn detail_tiles_blend_over_the_maps_by_their_weights() {
         .to_image()
     };
     let plain = shot(&mut h, maps(vec![tile.clone()], 0));
+    let untiled = Detail {
+        tiling: [1.0, 1.0, 0.0, 1.0],
+        ..tile.clone()
+    };
     let detailed = shot(&mut h, maps(vec![tile], 255));
+    // Anti-tiling on (detile, macro variation, cliff projection): the same tile, drawn differently.
+    let varied = shot(&mut h, maps(vec![untiled], 255));
+    let moved = detailed
+        .pixels()
+        .zip(varied.pixels())
+        .filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > 16))
+        .count();
+    assert!(
+        moved * 20 > (detailed.width() * detailed.height()) as usize,
+        "anti-tiling changed only {moved} of {} pixels",
+        detailed.width() * detailed.height()
+    );
     let changed = plain
         .pixels()
         .zip(detailed.pixels())
@@ -1698,6 +1715,43 @@ fn the_materials_section_edits_the_stack_and_rebakes_the_maps() {
         assert!(
             Instant::now() < until,
             "the tile was not written: {}",
+            look()
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Anti-tiling: the look gains the tile's `tiling`, and the maps re-bake with it.
+    let before = bakes(h.state());
+    h.get_by_label("Material 1 anti-tiling").scroll_to_me();
+    h.run();
+    h.get_by_label("Material 1 anti-tiling").click();
+    h.run_steps(1);
+    let until = Instant::now() + Duration::from_secs(20);
+    while !look()[0]["tiling"]["cliff"].as_bool().unwrap_or(false) {
+        assert!(
+            Instant::now() < until,
+            "the tiling was not written: {}; log: {:?}",
+            look(),
+            h.state()
+                .log_lines()
+                .map(|l| l.text.clone())
+                .collect::<Vec<_>>()
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    settle(&mut h, |a| bakes(a) > before);
+    // The engine writes `tiling` back on every row (zeros when off): the box stays as clicked
+    // across that round trip, and a second click turns it off.
+    h.run_steps(30);
+    assert!(look()[0]["tiling"]["cliff"].as_bool() == Some(true));
+    h.get_by_label("Material 1 anti-tiling").click();
+    h.run_steps(1);
+    let until = Instant::now() + Duration::from_secs(20);
+    while look()[0]["tiling"]["cliff"].as_bool() != Some(false) {
+        assert!(
+            Instant::now() < until,
+            "the tiling was not cleared: {}",
             look()
         );
         h.step();

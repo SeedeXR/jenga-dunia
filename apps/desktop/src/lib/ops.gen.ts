@@ -385,12 +385,38 @@ export type DetailSpec = {
 export type TextureSpec = {
   /** Tileable albedo PNG (sRGB) in the project's assets/ (or an absolute path). */
   "albedo": string;
-  /** Tangent-space normal PNG (+Y up), optional. */
+  /** Tangent-space normal (OpenGL, +Y up), optional. */
   "normal"?: string | null;
+  /** The normal is DirectX (−Y: Unreal, 3ds Max, CryEngine): its green is flipped on load. */
+  "normal_directx"?: boolean;
+  /** Height map (mid-grey = the mean surface), optional: engines' height-based blending. */
+  "height"?: string | null;
+  /** Roughness map, optional (else the layer's roughness). */
+  "roughness"?: string | null;
+  /** Ambient occlusion map, optional (else open). */
+  "ao"?: string | null;
+  /** Metallic map, optional (else 0). */
+  "metallic"?: string | null;
+  /** The `roughness` file holds smoothness (Unity's convention): inverted on load. */
+  "smoothness"?: boolean;
+  /** No height file: derive height from the albedo's luminance, stretched to the full range. */
+  "height_from_albedo"?: boolean;
   /** Metres per repeat. */
   "tile_m": number;
   /** Exported tile side in pixels (16..=4096; the images are resampled to it). */
   "px"?: number;
+};
+
+export type Tiling = {
+  /** 0..1: blend two offset copies of the tile picked by slow noise (Inigo Quilez's texture
+repetition, technique 3) — offsets, not rotations, so the normals stay valid. */
+  "detile"?: number;
+  /** 0..1: large-scale colour variation over the tile (±25 % brightness at 1). */
+  "macro_variation"?: number;
+  /** Size of that variation, metres (0 = 50 × the tile). */
+  "macro_m"?: number;
+  /** Project the tile from the sides on steep ground (tri-planar), so cliffs are not stretched. */
+  "cliff"?: boolean;
 };
 
 export type MaterialSpec = {
@@ -410,6 +436,10 @@ the engines. */
 into the maps by world position and the set is written as the layer's tile for the
 engines; `detail` wins when both are given. */
   "texture"?: TextureSpec | null;
+  /** How the tile hides its repetition: `detile` and `macro_variation` (0..1), `macro_m`,
+`cliff` — drawn by the viewport, written to the profiles' materials.json for the
+generated Unreal material; all off by default. */
+  "tiling"?: Tiling;
 };
 
 export type GraphAddCaveResult = {
@@ -2235,6 +2265,8 @@ export type DetailOut = {
   "albedo_png_base64": string;
   /** The tangent-space normal tile (PNG, base64). */
   "normal_png_base64": string;
+  /** The layer's anti-tiling settings. */
+  "tiling": Tiling;
 };
 
 export type TerrainTexturesResult = {
@@ -2256,6 +2288,27 @@ included) — decode it in that frame, not in a displaced mesh's tangent space. 
   /** The first four detail layers' masks packed into an RGBA PNG at the map size (base64),
 for blending the tiles in a viewport; empty without details. */
   "detail_weights_png_base64"?: string;
+};
+
+export type TexturesPackRequest = {
+  /** The maps (paths in the project's assets/ or absolute); `tile_m` is unused here. */
+  "texture": TextureSpec;
+  /** Roughness where the set has no roughness map. */
+  "roughness"?: number;
+  /** File-name stem: `<name>_albedo_height.png`, `_normal_roughness.png`, `_mask.png`
+(Unity), `_orm.png` (Unreal), `_normal.png` (OpenGL). */
+  "name": string;
+  /** Output folder; relative paths land in the project's `exports/`. */
+  "dir": string;
+};
+
+export type TexturesPackResult = {
+  /** The folder written to. */
+  "dir": string;
+  /** Files written, in the order above. */
+  "files": string[];
+  /** Side of every file, pixels. */
+  "px": number;
 };
 
 export type TimelineExportRequest = {
@@ -3442,6 +3495,8 @@ export interface JdOps {
   "terrain.stats": { request: TerrainStatsRequest; result: TerrainStatsResult };
   /** Bake the material maps of a layer — albedo, normal, roughness — as PNGs (base64) for viewers. The normal map is the terrain's own normal against flat ground (+X east, +Y north, +Z up; slope included): decode it in that frame, not a mesh's tangent space (on a displaced mesh that counts the slope twice). For a mesh in an engine or DCC use terrain.export_mesh, whose GLB normal map is written against that mesh */
   "terrain.textures": { request: TerrainTexturesRequest; result: TerrainTexturesResult };
+  /** Channel-pack a texture set's maps (albedo, normal — DirectX normals flipped to OpenGL with `normal_directx` — height, roughness, ambient occlusion, metallic) the ways engines read them: `<name>_albedo_height.png` + `_normal_roughness.png` (Terrain3D's two files), `_mask.png` (Unity TerrainLayer mask map: R metallic, G AO, B height, A smoothness), `_orm.png` (Unreal: R AO, G roughness, B metallic) and `_normal.png`, all `texture.px` square; missing maps default to mid height, `roughness`, open AO, no metal */
+  "textures.pack": { request: TexturesPackRequest; result: TexturesPackResult };
   /** Evaluate the graph at evenly spaced timeline positions and write one heightmap per frame (keyframed parameters animate; the project's own time is untouched) */
   "timeline.export": { request: TimelineExportRequest; result: TimelineExportResult };
   /** Monocular depth from a photograph (MoGe-2 or Depth Anything 3 metric through ONNX Runtime, CPU) written as an OpenEXR relief 0..1 — or metres with `metric` — import it with `jd.input.heightmap@1` to sculpt from a picture */

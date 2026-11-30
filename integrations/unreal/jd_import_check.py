@@ -170,8 +170,32 @@ try:
                     mapping[axis] = {"from": best[1], "error_m": round(best[0], 3)}
                 cave_ok = cave_ok and all(v["error_m"] < 0.5 for v in mapping.values())
                 rows.append({"file": c["file"], "triangles": info.get("triangles"), "bounds_cm": ue, "axis_mapping": mapping})
+        # The landscape material: built by jd_landscape_material (the module users run), then read back.
+        mat_ok = True
+        meta_path = os.path.join(profile, "materials.json")
+        if os.path.exists(meta_path) and any(m.get("weightmap") for m in json.load(open(meta_path)).get("layers", [])):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import jd_landscape_material
+            built = jd_landscape_material.build(profile)
+            mat = unreal.EditorAssetLibrary.load_asset(built["material"])
+            mel = unreal.MaterialEditingLibrary
+            base = mel.get_material_property_input_node(mat, unreal.MaterialProperty.MP_BASE_COLOR)
+            blend_types = sorted({str(l.get_editor_property("blend_type")) for l in base.get_editor_property("layers")}) if base else []
+            stats = mel.get_statistics(mat) if hasattr(mel, "get_statistics") else None
+            instr = stats.get_editor_property("num_pixel_shader_instructions") if stats else None
+            built.update({
+                "base_colour_from": base.get_class().get_name() if base else None,
+                "layer_names": [str(l.get_editor_property("layer_name")) for l in base.get_editor_property("layers")] if base else [],
+                "blend_types": blend_types,
+                "pixel_shader_instructions": instr,
+            })
+            report["landscape_material"] = built
+            # Structure only: under -NullRHI no shader is compiled, so the statistics read 0.
+            mat_ok = bool(base) and base.get_class().get_name() == "MaterialExpressionLandscapeLayerBlend" \
+                and bool(blend_types) and all("HEIGHT" in t.upper() for t in blend_types) \
+                and built["textures"] == 3 * sum(l["textured"] for l in built["layers"])
         # The profile promises a 16-bit grayscale heightmap and 8-bit grayscale weightmaps.
-        report["ok"] = cave_ok and (
+        report["ok"] = cave_ok and mat_ok and (
             bool(hm.get("size"))
             and fmt(hm) == "TSF G16"
             and all(fmt(v) == "TSF G8" for v in weights.values())

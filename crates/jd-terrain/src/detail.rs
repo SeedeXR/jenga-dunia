@@ -8,6 +8,7 @@
 //! swatches plug in later by replacing the tile, not the plumbing.
 
 use jd_types::{JdError, JdResult};
+use serde::{Deserialize, Serialize};
 
 /// The detail of one material layer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,30 +111,98 @@ pub fn relief(seed: u64, u: f32, v: f32) -> f32 {
     sum / total
 }
 
-/// A baked tile: PNG bytes of the albedo (sRGB) and the tangent-space normal, `px` square.
+/// A baked tile: PNG bytes of the albedo (sRGB) and the tangent-space normal, `px` square, and
+/// the same set channel-packed for each engine ([`Packs`]).
 #[derive(Debug, Clone)]
 pub struct DetailTile {
     /// The colour tile, sRGB PNG.
     pub albedo: Vec<u8>,
-    /// The tangent-space normal tile, PNG.
+    /// The tangent-space normal tile (OpenGL, +Y up), PNG.
     pub normal: Vec<u8>,
+    /// The channel packs.
+    pub packs: Packs,
     /// Tile side, pixels.
     pub px: u32,
     /// Metres per repeat.
     pub tile_m: f32,
 }
 
-/// Bake the albedo and normal tiles for `d` in the layer's colour (sRGB 0..1).
-pub fn bake_detail(d: &Detail, albedo: [f32; 3]) -> JdResult<DetailTile> {
+/// A texture set's maps channel-packed the ways engines read them (PNG bytes, `px` square):
+/// Terrain3D's two files (albedo + height, normal + roughness), Unity's TerrainLayer mask map
+/// (URP/HDRP Terrain Lit: R metallic, G ambient occlusion, B height, A smoothness — height-based
+/// blending reads B) and Unreal's ORM (R ambient occlusion, G roughness, B metallic). All but the
+/// albedo's colour are linear data.
+#[derive(Debug, Clone)]
+pub struct Packs {
+    /// RGB albedo (sRGB), A height.
+    pub albedo_height: Vec<u8>,
+    /// RGB normal (OpenGL), A roughness.
+    pub normal_roughness: Vec<u8>,
+    /// Unity mask map: R metallic, G AO, B height, A smoothness (1 − roughness).
+    pub unity_mask: Vec<u8>,
+    /// Unreal ORM: R AO, G roughness, B metallic.
+    pub unreal_orm: Vec<u8>,
+}
+
+/// The maps of a set at `n`², 0..255: albedo and normal RGB, height (128 = the mean surface),
+/// roughness, ambient occlusion (255 = open), metallic.
+struct Channels<'a> {
+    albedo: &'a [u8],
+    normal: &'a [u8],
+    height: &'a [u8],
+    roughness: &'a [u8],
+    ao: &'a [u8],
+    metallic: &'a [u8],
+}
+
+fn pack(n: u32, c: &Channels<'_>) -> JdResult<Packs> {
+    let texels = (n * n) as usize;
+    let rgba = |f: &dyn Fn(usize) -> [u8; 4]| -> JdResult<Vec<u8>> {
+        let raw: Vec<u8> = (0..texels).flat_map(f).collect();
+        encode(&raw, n, image::ExtendedColorType::Rgba8)
+    };
+    Ok(Packs {
+        albedo_height: rgba(&|i| {
+            [
+                c.albedo[i * 3],
+                c.albedo[i * 3 + 1],
+                c.albedo[i * 3 + 2],
+                c.height[i],
+            ]
+        })?,
+        normal_roughness: rgba(&|i| {
+            [
+                c.normal[i * 3],
+                c.normal[i * 3 + 1],
+                c.normal[i * 3 + 2],
+                c.roughness[i],
+            ]
+        })?,
+        unity_mask: rgba(&|i| [c.metallic[i], c.ao[i], c.height[i], 255 - c.roughness[i]])?,
+        unreal_orm: encode(
+            &(0..texels)
+                .flat_map(|i| [c.ao[i], c.roughness[i], c.metallic[i]])
+                .collect::<Vec<_>>(),
+            n,
+            image::ExtendedColorType::Rgb8,
+        )?,
+    })
+}
+
+/// Bake the albedo and normal tiles for `d` in the layer's colour (sRGB 0..1) and roughness: the
+/// relief is the packs' height, AO open, metallic 0.
+pub fn bake_detail(d: &Detail, albedo: [f32; 3], roughness: f32) -> JdResult<DetailTile> {
     d.validate(0)?;
     let n = d.px;
     let mut alb = Vec::with_capacity((n * n * 3) as usize);
     let mut nrm = Vec::with_capacity((n * n * 3) as usize);
+    let mut height = Vec::with_capacity((n * n) as usize);
     let step = 1.0 / n as f32;
     for j in 0..n {
         for i in 0..n {
             let (u, v) = ((i as f32 + 0.5) * step, (j as f32 + 0.5) * step);
             let r = relief(d.seed, u, v);
+            height.push((r.clamp(0.0, 1.0) * 255.0).round() as u8);
             // Albedo: the colour, darkened and lightened by the relief around its mean.
             let f = 1.0 + d.contrast * (r - 0.5) * 2.0;
             for c in albedo {
@@ -150,66 +219,180 @@ pub fn bake_detail(d: &Detail, albedo: [f32; 3]) -> JdResult<DetailTile> {
             }
         }
     }
+    let texels = (n * n) as usize;
+    let rough = vec![(roughness.clamp(0.0, 1.0) * 255.0).round() as u8; texels];
+    let packs = pack(
+        n,
+        &Channels {
+            albedo: &alb,
+            normal: &nrm,
+            height: &height,
+            roughness: &rough,
+            ao: &vec![255; texels],
+            metallic: &vec![0; texels],
+        },
+    )?;
     Ok(DetailTile {
         albedo: png(&alb, n)?,
         normal: png(&nrm, n)?,
+        packs,
         px: n,
         tile_m: d.tile_m,
     })
 }
 
 fn png(rgb: &[u8], n: u32) -> JdResult<Vec<u8>> {
+    encode(rgb, n, image::ExtendedColorType::Rgb8)
+}
+
+fn encode(raw: &[u8], n: u32, kind: image::ExtendedColorType) -> JdResult<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
-    image::write_buffer_with_format(
-        &mut out,
-        rgb,
-        n,
-        n,
-        image::ExtendedColorType::Rgb8,
-        image::ImageFormat::Png,
-    )
-    .map_err(|e| {
-        JdError::new(
-            jd_types::ErrorCode::E_INTERNAL,
-            format!("PNG encode failed: {e}"),
-        )
-    })?;
+    image::write_buffer_with_format(&mut out, raw, n, n, kind, image::ImageFormat::Png).map_err(
+        |e| {
+            JdError::new(
+                jd_types::ErrorCode::E_INTERNAL,
+                format!("PNG encode failed: {e}"),
+            )
+        },
+    )?;
     Ok(out.into_inner())
 }
 
-/// An image texture set for a material layer: a tileable albedo PNG (sRGB) and an optional
-/// tangent-space normal PNG, repeated every `tile_m` metres — World Creator's texture sets. It
-/// feeds the same [`DetailTile`] path as the procedural grain, so the viewport, the GLB bake
-/// and the engine profiles need nothing new.
+/// An image texture set for a material layer: a tileable albedo (sRGB) and optionally a
+/// tangent-space normal (OpenGL, +Y up), height, roughness, ambient occlusion and metallic map,
+/// repeated every `tile_m` metres — World Creator's texture sets. It feeds the same [`DetailTile`]
+/// path as the procedural grain, packed per engine ([`Packs`]).
 #[derive(Debug, Clone)]
 pub struct TextureSet {
     /// Albedo, sRGB.
     pub albedo: image::RgbImage,
-    /// Tangent-space normal (+Y up), or None for a flat tile.
+    /// Tangent-space normal (OpenGL, +Y up), or None for a flat tile.
     pub normal: Option<image::RgbImage>,
+    /// Height (mid-grey = the mean surface): drives engines' height-based blending.
+    pub height: Option<image::GrayImage>,
+    /// Roughness (0 smooth … 1 rough); None = the layer's roughness everywhere.
+    pub roughness: Option<image::GrayImage>,
+    /// Ambient occlusion (white = open); None = open.
+    pub ao: Option<image::GrayImage>,
+    /// Metallic; None = 0.
+    pub metallic: Option<image::GrayImage>,
     /// Metres per repeat.
     pub tile_m: f32,
     /// Exported tile side in pixels (the images are resampled to it).
     pub px: u32,
 }
 
+/// How a layer's tile hides its repetition (Terrain3D's detiling and macro variation, projection on
+/// cliffs), for the viewport and the generated Unreal material; all off by default. Blender gets
+/// unique baked maps (nothing repeats); Unity's terrain shaders need a custom shader for these.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Tiling {
+    /// 0..1: blend two offset copies of the tile picked by slow noise (Inigo Quilez's texture
+    /// repetition, technique 3) — offsets, not rotations, so the normals stay valid.
+    pub detile: f32,
+    /// 0..1: large-scale colour variation over the tile (±25 % brightness at 1).
+    pub macro_variation: f32,
+    /// Size of that variation, metres (0 = 50 × the tile).
+    pub macro_m: f32,
+    /// Project the tile from the sides on steep ground (tri-planar), so cliffs are not stretched.
+    pub cliff: bool,
+}
+
+impl Tiling {
+    /// In range.
+    pub fn validate(&self) -> JdResult<()> {
+        if !(0.0..=1.0).contains(&self.detile) || !(0.0..=1.0).contains(&self.macro_variation) {
+            return Err(JdError::invalid(
+                "tiling",
+                "detile and macro_variation must be within 0..1",
+            ));
+        }
+        if !(self.macro_m >= 0.0 && self.macro_m.is_finite()) {
+            return Err(JdError::invalid("tiling.macro_m", "must be finite and ≥ 0"));
+        }
+        Ok(())
+    }
+}
+
+/// The files of a [`TextureSet`]: albedo required, the rest optional.
+#[derive(Debug, Clone, Copy)]
+pub struct TextureFiles<'a> {
+    /// Albedo (sRGB).
+    pub albedo: &'a std::path::Path,
+    /// Tangent-space normal.
+    pub normal: Option<&'a std::path::Path>,
+    /// The normal is DirectX (−Y: Unreal, 3ds Max, CryEngine): its green is flipped on load.
+    pub normal_directx: bool,
+    /// Height.
+    pub height: Option<&'a std::path::Path>,
+    /// Roughness.
+    pub roughness: Option<&'a std::path::Path>,
+    /// Ambient occlusion.
+    pub ao: Option<&'a std::path::Path>,
+    /// Metallic.
+    pub metallic: Option<&'a std::path::Path>,
+    /// The roughness file holds smoothness (Unity's convention): inverted on load.
+    pub smoothness: bool,
+    /// No height file: derive height from the albedo's luminance, stretched to the full range
+    /// (Terrain3D's packer does the same) — a rough stand-in for height-based blending.
+    pub height_from_albedo: bool,
+}
+
 impl TextureSet {
-    /// Load the PNGs (`normal` optional) and validate.
-    pub fn load(
-        albedo: &std::path::Path,
-        normal: Option<&std::path::Path>,
-        tile_m: f32,
-        px: u32,
-    ) -> JdResult<Self> {
-        let read = |path: &std::path::Path| -> JdResult<image::RgbImage> {
-            image::open(path).map(|img| img.into_rgb8()).map_err(|e| {
+    /// Load the images (any format the `image` crate reads) and validate.
+    pub fn load(files: TextureFiles<'_>, tile_m: f32, px: u32) -> JdResult<Self> {
+        let open = |path: &std::path::Path| {
+            image::open(path).map_err(|e| {
                 JdError::new(jd_types::ErrorCode::E_FORMAT_CORRUPT, format!("texture {}: {e}", path.display()))
-                    .next("Texture sets are PNG files in the project's assets/ (import them with project.import_asset).")
+                    .next("Texture sets are image files in the project's assets/ (import them with project.import_asset).")
             })
         };
+        let grey =
+            |p: Option<&std::path::Path>| p.map(|p| open(p).map(|i| i.into_luma8())).transpose();
+        let mut normal = files
+            .normal
+            .map(|p| open(p).map(|i| i.into_rgb8()))
+            .transpose()?;
+        if files.normal_directx
+            && let Some(n) = normal.as_mut()
+        {
+            for px in n.pixels_mut() {
+                px.0[1] = 255 - px.0[1];
+            }
+        }
+        let albedo = open(files.albedo)?.into_rgb8();
+        let mut roughness = grey(files.roughness)?;
+        if files.smoothness
+            && let Some(r) = roughness.as_mut()
+        {
+            for px in r.pixels_mut() {
+                px.0[0] = 255 - px.0[0];
+            }
+        }
+        let height = match grey(files.height)? {
+            Some(h) => Some(h),
+            None if files.height_from_albedo => {
+                let l = image::DynamicImage::ImageRgb8(albedo.clone()).into_luma8();
+                let (lo, hi) = l
+                    .pixels()
+                    .fold((255u8, 0u8), |(lo, hi), p| (lo.min(p.0[0]), hi.max(p.0[0])));
+                let span = f32::from(hi.saturating_sub(lo)).max(1.0);
+                Some(image::GrayImage::from_fn(l.width(), l.height(), |x, y| {
+                    image::Luma([
+                        ((f32::from(l.get_pixel(x, y).0[0] - lo) / span) * 255.0).round() as u8,
+                    ])
+                }))
+            }
+            None => None,
+        };
         let set = Self {
-            albedo: read(albedo)?,
-            normal: normal.map(read).transpose()?,
+            albedo,
+            normal,
+            height,
+            roughness,
+            ao: grey(files.ao)?,
+            metallic: grey(files.metallic)?,
             tile_m,
             px,
         };
@@ -231,6 +414,12 @@ impl TextureSet {
                 .normal
                 .as_ref()
                 .is_some_and(|n| n.width() == 0 || n.height() == 0)
+            || [&self.height, &self.roughness, &self.ao, &self.metallic]
+                .iter()
+                .any(|g| {
+                    g.as_ref()
+                        .is_some_and(|g| g.width() == 0 || g.height() == 0)
+                })
         {
             return Err(JdError::invalid("texture", "images must not be empty"));
         }
@@ -253,21 +442,39 @@ impl TextureSet {
         ]
     }
 
-    /// The set as an exportable tile at `px` (a flat normal when none was given).
-    pub fn tile(&self) -> JdResult<DetailTile> {
+    /// The set as an exportable tile at `px`, with its packs: a flat normal, mid height, the
+    /// layer's `roughness`, open AO and no metal where a map was not given.
+    pub fn tile(&self, roughness: f32) -> JdResult<DetailTile> {
         self.validate()?;
         let n = self.px;
-        let alb =
-            image::imageops::resize(&self.albedo, n, n, image::imageops::FilterType::Triangle);
+        let fit = image::imageops::FilterType::Triangle;
+        let alb = image::imageops::resize(&self.albedo, n, n, fit);
         let nrm = match &self.normal {
-            Some(img) => {
-                image::imageops::resize(img, n, n, image::imageops::FilterType::Triangle).into_raw()
-            }
+            Some(img) => image::imageops::resize(img, n, n, fit).into_raw(),
             None => [128u8, 128, 255].repeat((n * n) as usize),
         };
+        let grey = |img: &Option<image::GrayImage>, or: u8| match img {
+            Some(i) => image::imageops::resize(i, n, n, fit).into_raw(),
+            None => vec![or; (n * n) as usize],
+        };
+        let packs = pack(
+            n,
+            &Channels {
+                albedo: alb.as_raw(),
+                normal: &nrm,
+                height: &grey(&self.height, 128),
+                roughness: &grey(
+                    &self.roughness,
+                    (roughness.clamp(0.0, 1.0) * 255.0).round() as u8,
+                ),
+                ao: &grey(&self.ao, 255),
+                metallic: &grey(&self.metallic, 0),
+            },
+        )?;
         Ok(DetailTile {
             albedo: png(alb.as_raw(), n)?,
             normal: png(&nrm, n)?,
+            packs,
             px: n,
             tile_m: self.tile_m,
         })
@@ -305,6 +512,10 @@ mod tests {
         let set = TextureSet {
             albedo,
             normal: None,
+            height: None,
+            roughness: None,
+            ao: None,
+            metallic: None,
             tile_m: 10.0,
             px: 16,
         };
@@ -315,7 +526,7 @@ mod tests {
             [1.0, 0.0, 0.0],
             "wraps every tile_m"
         );
-        let tile = set.tile().expect("tile");
+        let tile = set.tile(0.7).expect("tile");
         assert_eq!(tile.px, 16);
         let img = image::load_from_memory(&tile.albedo)
             .expect("png")
@@ -334,8 +545,135 @@ mod tests {
                 px: 8,
                 ..set.clone()
             }
-            .tile()
+            .tile(0.7)
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_set_packs_its_maps_the_ways_each_engine_reads_them() {
+        // Four constant maps on disk, a DirectX normal: every pack puts each one where its engine
+        // looks for it.
+        let dir = tempfile::tempdir().expect("tmp");
+        let save_grey = |name: &str, v: u8| {
+            let p = dir.path().join(name);
+            image::GrayImage::from_pixel(4, 4, image::Luma([v]))
+                .save(&p)
+                .expect("save");
+            p
+        };
+        let albedo = dir.path().join("a.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([200, 150, 100]))
+            .save(&albedo)
+            .expect("save");
+        let normal = dir.path().join("n.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([140, 100, 240]))
+            .save(&normal)
+            .expect("save");
+        let (h, r, ao, m) = (
+            save_grey("h.png", 90),
+            save_grey("r.png", 60),
+            save_grey("ao.png", 220),
+            save_grey("m.png", 30),
+        );
+        let set = TextureSet::load(
+            TextureFiles {
+                albedo: &albedo,
+                normal: Some(&normal),
+                normal_directx: true,
+                height: Some(&h),
+                roughness: Some(&r),
+                ao: Some(&ao),
+                metallic: Some(&m),
+                smoothness: false,
+                height_from_albedo: false,
+            },
+            4.0,
+            16,
+        )
+        .expect("load");
+        let t = set.tile(0.5).expect("tile");
+        let px = |bytes: &[u8]| {
+            image::load_from_memory(bytes)
+                .expect("png")
+                .to_rgba8()
+                .get_pixel(5, 5)
+                .0
+        };
+        assert_eq!(
+            px(&t.normal),
+            [140, 155, 240, 255],
+            "DirectX green flipped to OpenGL"
+        );
+        assert_eq!(px(&t.packs.albedo_height), [200, 150, 100, 90]);
+        assert_eq!(px(&t.packs.normal_roughness), [140, 155, 240, 60]);
+        assert_eq!(
+            px(&t.packs.unity_mask),
+            [30, 220, 90, 255 - 60],
+            "R metallic, G AO, B height, A smoothness"
+        );
+        assert_eq!(
+            px(&t.packs.unreal_orm),
+            [220, 60, 30, 255],
+            "R AO, G roughness, B metallic"
+        );
+        // Without the optional maps: mid height, the layer's roughness, open AO, no metal.
+        let bare = TextureSet {
+            height: None,
+            roughness: None,
+            ao: None,
+            metallic: None,
+            ..set
+        };
+        let t = bare.tile(0.4).expect("tile");
+        assert_eq!(px(&t.packs.unity_mask), [0, 255, 128, 255 - 102]);
+        assert_eq!(px(&t.packs.unreal_orm), [255, 102, 0, 255]);
+        // The procedural grain packs its relief as the height.
+        let d = Detail {
+            px: 32,
+            ..Default::default()
+        };
+        let g = bake_detail(&d, [0.5, 0.4, 0.3], 0.8).expect("bake");
+        let mask = image::load_from_memory(&g.packs.unity_mask)
+            .expect("png")
+            .to_rgba8();
+        let (lo, hi) = mask
+            .pixels()
+            .fold((255u8, 0u8), |(lo, hi), p| (lo.min(p.0[2]), hi.max(p.0[2])));
+        assert!(hi > lo + 40, "the relief varies the height: {lo}..{hi}");
+        assert!(mask.pixels().all(|p| p.0[3] == 255 - 204 && p.0[0] == 0));
+        // Smoothness inverted to roughness; a height derived from a two-tone albedo spans 0..255.
+        let two = dir.path().join("two.png");
+        image::RgbImage::from_fn(4, 4, |x, _| {
+            if x < 2 {
+                image::Rgb([40, 40, 40])
+            } else {
+                image::Rgb([200, 200, 200])
+            }
+        })
+        .save(&two)
+        .expect("save");
+        let set = TextureSet::load(
+            TextureFiles {
+                albedo: &two,
+                normal: None,
+                normal_directx: false,
+                height: None,
+                roughness: Some(&r),
+                ao: None,
+                metallic: None,
+                smoothness: true,
+                height_from_albedo: true,
+            },
+            4.0,
+            16,
+        )
+        .expect("load");
+        let h = set.height.as_ref().expect("derived height");
+        assert_eq!((h.get_pixel(0, 0).0[0], h.get_pixel(3, 0).0[0]), (0, 255));
+        assert_eq!(
+            set.roughness.as_ref().expect("r").get_pixel(0, 0).0[0],
+            255 - 60
         );
     }
 
@@ -345,7 +683,7 @@ mod tests {
             px: 64,
             ..Default::default()
         };
-        let t = bake_detail(&d, [0.5, 0.4, 0.3]).unwrap();
+        let t = bake_detail(&d, [0.5, 0.4, 0.3], 0.8).unwrap();
         assert_eq!((t.px, t.tile_m), (64, 8.0));
         let img = image::load_from_memory(&t.albedo).unwrap().to_rgb8();
         assert_eq!(img.dimensions(), (64, 64));
@@ -384,8 +722,11 @@ mod tests {
         });
         assert!(zmin > 200 && xs > 1000, "z {zmin}, varied x {xs}");
         assert!(Detail { tile_m: 0.0, ..d }.validate(0).is_err());
-        assert!(bake_detail(&Detail { bump: 2.0, ..d }, [0.0; 3]).is_err());
+        assert!(bake_detail(&Detail { bump: 2.0, ..d }, [0.0; 3], 0.8).is_err());
         // Determinism.
-        assert_eq!(bake_detail(&d, [0.5, 0.4, 0.3]).unwrap().albedo, t.albedo);
+        assert_eq!(
+            bake_detail(&d, [0.5, 0.4, 0.3], 0.8).unwrap().albedo,
+            t.albedo
+        );
     }
 }
