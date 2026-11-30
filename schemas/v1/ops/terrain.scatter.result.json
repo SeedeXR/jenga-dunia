@@ -44,6 +44,15 @@
       "items": {
         "$ref": "#/$defs/ScatterPoint"
       }
+    },
+    "model_lods": {
+      "description": "The model's levels of detail (`*LOD<n>` meshes; 1 without), when a `model` was given.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
     }
   },
   "required": [

@@ -1999,19 +1999,22 @@ impl StudioApp {
                         o.remove("blend");
                     }
                 }
-                let mut auto = !m["rule"].is_null();
+                // The box is the slope band; a height band set elsewhere (a snow line) is kept.
+                let mut auto = !m["rule"]["slope_deg"].is_null();
                 if look::checkbox(ui, &mut auto, &format!("Material {} auto", i + 1))
                     .on_hover_text("Place this row by slope instead of (or within) its mask: Terrain3D's autoshader — starts at 35–90° (rock on steep ground); the look's `rule` also takes a height band")
                     .changed()
                 {
-                    // Off drops the slope band; a height band set elsewhere (a snow line) stays.
-                    m["rule"] = if auto {
-                        json!({ "slope_deg": [35, 90] })
+                    if auto {
+                        if !m["rule"].is_object() {
+                            m["rule"] = json!({});
+                        }
+                        m["rule"]["slope_deg"] = json!([35, 90]);
                     } else if m["rule"]["height_m"].is_null() {
-                        Value::Null
-                    } else {
-                        json!({ "height_m": m["rule"]["height_m"].clone() })
-                    };
+                        m["rule"] = Value::Null;
+                    } else if let Some(o) = m["rule"].as_object_mut() {
+                        o.remove("slope_deg");
+                    }
                 }
                 if auto {
                     // Committed on Enter or leaving the field, as the tile field.

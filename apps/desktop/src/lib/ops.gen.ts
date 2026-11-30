@@ -2218,7 +2218,10 @@ relative paths resolve against the project's `exports/`. Omit it to get the poin
 back in the result instead (viewport preview; at most 200 000). */
   "path"?: string | null;
   /** Instance your own model — a binary FBX mesh in the project's assets/ (metres, +Y up) — in `.glb`
-output instead of the cone or the generated rock; wins over `rock` when both are given. */
+output instead of the cone or the generated rock; wins over `rock` when both are given.
+Meshes named `*LOD<n>` are its levels of detail: the GLB takes LOD 0; with `engine`, the
+file is copied beside `path` for the engine to import with all its LODs (Unity: a
+LODGroup tree prototype; Unreal: static-mesh LODs on a hierarchical instanced mesh). */
   "model"?: string | null;
   /** Instance a generated rock (seeded from the scatter seed) instead of the 1 m cone proxy in `.glb` output. */
   "rock"?: RockParams | null;
@@ -2228,6 +2231,9 @@ output instead of the cone or the generated rock; wins over `rock` when both are
   "follow_time"?: boolean;
   /** Write `path` in an engine's own conventions instead of the plain formats: `unreal` → DataTable CSV in centimetres (X east, Y south, Z up, Yaw, Scale), `unity` → JSON in the Terrain's local metres (x east, y up, z north, nx/nz normalised). */
   "engine"?: EngineProfile | null;
+  /** With `engine`: how far away the instances are still drawn, metres (Unity: the Terrain's
+tree distance; Unreal: the instances' cull distance). Unset leaves the engine's default. */
+  "cull_m"?: number | null;
   /** Target spacing between points in metres (grid cell size); must be ≥ one sample spacing. */
   "spacing_m": number;
   /** Random offset inside the cell, 0 (regular grid) .. 1 (anywhere in the cell). */
@@ -2238,6 +2244,9 @@ output instead of the cone or the generated rock; wins over `rock` when both are
 birth time spread across it and matures over the following half; unborn instances are
 not placed, young ones carry `age` < 1 (writers scale by it). Omit for the full-grown population. */
   "time"?: number | null;
+  /** Only where the ground's slope lies in `[from, to]` degrees (needs the height layer): trees
+off cliffs, boulders on them. */
+  "slope_deg"?: [number, number] | null;
 };
 
 export type ScatterPoint = {
@@ -2266,6 +2275,8 @@ export type TerrainScatterResult = {
   "spacing_m": number;
   /** The points (`u` east, `v` north from the south edge, `z`, `r`) when no `path` was given. */
   "points"?: ScatterPoint[] | null;
+  /** The model's levels of detail (`*LOD<n>` meshes; 1 without), when a `model` was given. */
+  "model_lods"?: number | null;
 };
 
 export type TerrainStatsRequest = {

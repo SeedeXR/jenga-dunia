@@ -5026,7 +5026,7 @@ pub mod graph {
         }
 
         #[test]
-        fn sample_reads_height_slope_and_layers_under_points_as_the_viewport_maps_them() {
+        fn sample_rule_rows_and_engine_scatter_through_the_registry() {
             use crate::envelope::Status;
             let reg = Registry::with_builtins();
             let dir = tempfile::tempdir().expect("tmp");
@@ -5131,6 +5131,33 @@ pub mod graph {
             assert_eq!(
                 call(&reg, &ctx, "project.set_look", bad).status,
                 Status::Error
+            );
+            // An engine scatter of a model with LODs: the FBX copied beside the file, a sidecar
+            // naming it with its LOD count and the cull distance.
+            let assets = dir.path().join("s.jdproj/assets");
+            std::fs::create_dir_all(&assets).expect("assets");
+            std::fs::write(
+                assets.join("pine.fbx"),
+                include_bytes!("../../../fixtures/lod-tree.fbx"),
+            )
+            .expect("fbx");
+            let r = call(
+                &reg,
+                &ctx,
+                "terrain.scatter",
+                serde_json::json!({ "mask": "height", "height": "height", "spacing_m": 40.0, "model": "pine.fbx", "engine": "unity", "cull_m": 300.0, "path": dir.path().join("u/trees_unity.json") }),
+            );
+            assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+            assert_eq!(r.result.expect("report")["model_lods"], 3);
+            assert!(dir.path().join("u/pine.fbx").exists());
+            let side: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(dir.path().join("u/trees_unity.json.jd-scatter.json"))
+                    .expect("sidecar"),
+            )
+            .expect("json");
+            assert_eq!(
+                side,
+                serde_json::json!({ "model": "pine.fbx", "lods": 3, "cull_m": 300.0 })
             );
         }
 
@@ -5993,6 +6020,9 @@ pub mod terrain {
         pub path: Option<PathBuf>,
         /// Instance your own model — a binary FBX mesh in the project's assets/ (metres, +Y up) — in `.glb`
         /// output instead of the cone or the generated rock; wins over `rock` when both are given.
+        /// Meshes named `*LOD<n>` are its levels of detail: the GLB takes LOD 0; with `engine`, the
+        /// file is copied beside `path` for the engine to import with all its LODs (Unity: a
+        /// LODGroup tree prototype; Unreal: static-mesh LODs on a hierarchical instanced mesh).
         #[serde(default)]
         pub model: Option<PathBuf>,
         /// Instance a generated rock (seeded from the scatter seed) instead of the 1 m cone proxy in `.glb` output.
@@ -6007,6 +6037,10 @@ pub mod terrain {
         /// Write `path` in an engine's own conventions instead of the plain formats: `unreal` → DataTable CSV in centimetres (X east, Y south, Z up, Yaw, Scale), `unity` → JSON in the Terrain's local metres (x east, y up, z north, nx/nz normalised).
         #[serde(default)]
         pub engine: Option<jd_terrain::EngineProfile>,
+        /// With `engine`: how far away the instances are still drawn, metres (Unity: the Terrain's
+        /// tree distance; Unreal: the instances' cull distance). Unset leaves the engine's default.
+        #[serde(default)]
+        pub cull_m: Option<f32>,
         /// Spacing, jitter, seed.
         #[serde(flatten)]
         pub scatter: jd_terrain::ScatterParams,
@@ -6043,6 +6077,9 @@ pub mod terrain {
         /// The points (`u` east, `v` north from the south edge, `z`, `r`) when no `path` was given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub points: Option<Vec<jd_terrain::ScatterPoint>>,
+        /// The model's levels of detail (`*LOD<n>` meshes; 1 without), when a `model` was given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model_lods: Option<u32>,
     }
 
     /// `terrain.export_mesh` params.
@@ -7493,13 +7530,31 @@ pub mod terrain {
                 let refs: Vec<(String, &jd_terrain::Heightfield)> = masks.iter().map(|(n, hf)| (n.clone(), hf)).collect();
                 let mat_fields: Vec<Option<jd_terrain::Heightfield>> = p.materials.iter().map(|m| material_mask(ctx, m, &p.layer)).collect::<JdResult<_>>()?;
                 let textures: Vec<Option<std::sync::Arc<jd_terrain::TextureSet>>> = p.materials.iter().map(|m| texture_of(ctx, &m.texture)).collect::<JdResult<_>>()?;
+                // Layer names: the mask's, `<mask>_rule` for a rule row (its weight differs), made
+                // unique with the row's index when two rows would share one.
+                let mut seen = std::collections::HashSet::new();
+                let names: Vec<String> = p
+                    .materials
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| {
+                        let name = match (&m.mask, &m.rule) {
+                            (Some(n), Some(_)) => format!("{n}_rule"),
+                            (None, Some(_)) => format!("rule_{i}"),
+                            (Some(n), None) => n.clone(),
+                            (None, None) => format!("material_{i}"),
+                        };
+                        // A shared mask is one weightmap for plain rows; rule rows need their own.
+                        if m.rule.is_some() && !seen.insert(name.clone()) { format!("{name}_{i}") } else { name }
+                    })
+                    .collect();
                 let stack: Vec<jd_terrain::ProfileMaterial<'_>> = p
                     .materials
                     .iter()
                     .zip(&mat_fields)
                     .zip(&textures)
                     .enumerate()
-                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: match (&m.mask, &m.rule) { (Some(n), Some(_)) => format!("{n}_rule"), (None, Some(_)) => format!("rule_{i}"), (Some(n), None) => n.clone(), (None, None) => format!("material_{i}") }, mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone(), tiling: m.tiling, blend: m.blend })
+                    .map(|(i, ((m, f), t))| jd_terrain::ProfileMaterial { name: names[i].clone(), mask: f.as_ref(), albedo: m.albedo.map(|c| c as f32), roughness: m.roughness as f32, emissive: m.emissive.unwrap_or([0.0; 3]).map(|c| c as f32), detail: detail_of(&m.detail), texture: t.clone(), tiling: m.tiling, blend: m.blend })
                     .collect();
                 let geo = ctx.with_project(|proj| {
                     let w = &proj.doc.world;
@@ -7721,7 +7776,13 @@ pub mod terrain {
                     let asset = |f: &PathBuf| if f.is_absolute() { f.clone() } else { proj.root().join("assets").join(f) };
                     Ok((p.path.as_ref().map(under), proj.doc.world.extent_m, p.avoid.as_ref().map(|a| under(&a.csv)), p.model.as_ref().map(asset)))
                 })?;
-                let model = model.map(|f| jd_terrain::fbx::read_fbx_mesh(&f).and_then(|m| m.to_grid_mesh())).transpose()?;
+                if p.cull_m.is_some_and(|c| !(c > 0.0 && c.is_finite())) {
+                    return Err(JdError::invalid("cull_m", "must be positive"));
+                }
+                let model_file = model;
+                let fbx = model_file.as_ref().map(|f| jd_terrain::fbx::read_fbx_mesh(f)).transpose()?;
+                let model_lods = fbx.as_ref().map(|m| m.lods);
+                let model = fbx.map(|m| m.to_grid_mesh()).transpose()?;
                 // Two layers: clone the mask out first (the layer lock is not re-entrant).
                 let mask = ctx.with_layer(&p.mask, |hf| Ok(hf.clone()))?;
                 let mut scatter = p.scatter.clone();
@@ -7740,7 +7801,27 @@ pub mod terrain {
                 let count = points.len() as u64;
                 let excluded = placed - count;
                 let (bytes, points) = match &path {
-                    Some(f) if let Some(engine) = p.engine => (jd_terrain::write_points_engine(f, &points, extent, engine)?, None),
+                    Some(f) if let Some(engine) = p.engine => {
+                        let bytes = jd_terrain::write_points_engine(f, &points, extent, engine)?;
+                        // Beside the instances: the model (all its LODs) and how to draw it.
+                        let dir = f.parent().unwrap_or(Path::new("."));
+                        let copied = model_file
+                            .as_ref()
+                            .map(|m| -> JdResult<String> {
+                                let name = m.file_name().and_then(|n| n.to_str()).unwrap_or("model.fbx").to_owned();
+                                // Never onto itself (that would truncate it), however the paths are spelled.
+                                let same = std::fs::canonicalize(dir).ok().map(|d| d.join(&name)) == std::fs::canonicalize(m).ok();
+                                if !same {
+                                    std::fs::copy(m, dir.join(&name))?;
+                                }
+                                Ok(name)
+                            })
+                            .transpose()?;
+                        let mut side = f.clone().into_os_string();
+                        side.push(".jd-scatter.json");
+                        std::fs::write(side, serde_json::to_vec_pretty(&serde_json::json!({ "model": copied, "lods": model_lods, "cull_m": p.cull_m }))?)?;
+                        (bytes, None)
+                    }
                     Some(f) => {
                         let rock = p.rock.as_ref().map(|r| jd_terrain::rock_mesh(&jd_terrain::RockParams { seed: r.seed ^ p.scatter.seed, ..r.clone() })).transpose()?;
                         (jd_terrain::write_points_with(f, &points, extent, model.as_ref().or(rock.as_ref()))?, None)
@@ -7751,12 +7832,17 @@ pub mod terrain {
                     }
                     None => (0, Some(points)),
                 };
-                let warnings = (p.engine.is_some() && p.rock.is_some())
-                    .then(|| Warning::new("W_EXPORT_LOSS", "`rock` proxies are not written in an engine format: the file holds instances only"))
-                    .into_iter()
-                    .collect();
+                let warnings = [
+                    (p.engine.is_some() && p.rock.is_some())
+                        .then(|| Warning::new("W_EXPORT_LOSS", "`rock` proxies are not written in an engine format: the file holds instances only")),
+                    (p.engine.is_none() && p.cull_m.is_some())
+                        .then(|| Warning::new("W_EXPORT_LOSS", "`cull_m` is for the engines (`engine`); this file carries no draw distance")),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 ctx.with_project(|proj| crate::geo::write_attribution_txt(proj, path.as_deref().and_then(Path::parent).unwrap_or(proj.root())).map(|_| ()))?;
-                Ok((ScatterReport { path, count, excluded, bytes, spacing_m: p.scatter.spacing_m, points }, warnings))
+                Ok((ScatterReport { path, count, excluded, bytes, spacing_m: p.scatter.spacing_m, points, model_lods }, warnings))
             },
         );
         r.register::<TerrainExport, ExportReport, _>(

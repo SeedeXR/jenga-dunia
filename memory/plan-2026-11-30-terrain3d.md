@@ -22,8 +22,8 @@ Owner, 2026-11-30: "do all 8" (after the Terrain3D comparison: TokisanGames/Terr
 | T2 | 1 | landscape materials: Unity URP/HDRP Terrain Lit with height blend (≤4 layers) + mask maps; Unreal generated landscape material (LandscapeLayerBlend, height blend) + layer infos; headless checks | done |
 | T3 | 3 | anti-tiling: detiling (per-cell rotation), two scales, macro variation, cliff projection — Studio shader, Unreal material, Blender material (box projection); Unity built-in: noted | done (Blender: baked maps never repeat — nothing to do) |
 | T4 | 4 | colour (tint) + wetness: `blend: multiply` rows (tint = coloured, wet = grey 0.73 + roughness 0.4) masked by `jd.hydrology.wet_ground@1` or a painted mask; viewport + GLB baked, Unreal LandscapeLayerSample multiply, Unity warns | done (1100f9b) |
-| T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | done (uncommitted): `rule` on rows; the brush slope filter is mask × rule (no separate brush param) |
-| T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | todo |
+| T5 | 5 | automatic texturing rules (slope/height ranges on a material row) + slope filter on paint brushes | done (2c323b1): `rule` on rows; the brush slope filter is mask × rule (no separate brush param) |
+| T6 | 6 | scatter assets with LODs: Unity tree prototype from the user's model + LODGroup; Unreal instanced foliage (HISM); LOD / shadow distances | done (uncommitted): `*_LOD<n>` FBX → Unity LODGroup prototype + treeDistance; Unreal jd_scatter.py HISM with assembled LODs + cull; scatter `slope_deg` |
 | T7 | 7 | info under the cursor: `terrain.sample` + Studio hover readout (height, slope, material weights, water) | done (5a307c0) |
 | T8 | 8 | walkable mask: `jd.mask.walkable@1` (slope, water, holes, paint) → Unity NavMeshModifierVolume / Unreal NavModifierVolume; headless checks | todo |
 | T9 | addendum | sculpt feel (from the release's editor scripts): two-point ramp (drawable, ramps only along the stroke), Shift = smooth / Ctrl = invert while sculpting, brush falloff gamma | todo |
@@ -81,3 +81,8 @@ engine, docs, figures viewed, /code-review + /ponytail-review, gates, push after
   and export; profiles name the row `rule_<n>` (its weight differs from its mask's). Brush slope
   filter = paint a mask + slope rule (Terrain3D filters the stroke; here the row filters the paint).
   Scatter slope/material filters (Ghidra note) left to T6.
+- 2026-11-30 T6: Blender FBX has no LOD-group node, so Unreal's import_mesh_lods would miss the
+  LODs — jd_scatter.py imports meshes separately and set_lod_from_static_mesh assembles them
+  (VERIFIED headless: 3 LODs, 56/56 instances). Unity's importer builds the LODGroup from
+  `_LOD<n>` names (VERIFIED: lodCount 3). Sidecar `<file>.jd-scatter.json` carries model/lods/cull.
+  Shadow distances and align-to-normal not done.

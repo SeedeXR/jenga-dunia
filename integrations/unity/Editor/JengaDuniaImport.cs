@@ -20,12 +20,13 @@ namespace JengaDunia
         [Serializable] class Materials { public MaterialLayer[] layers; }
         [Serializable] class TreeInst { public float x, y, z, nx, nz, yaw_deg, scale; }
         [Serializable] class Trees { public int count; public TreeInst[] instances; }
+        [Serializable] class TreeSide { public string model; public int lods; public float cull_m; }
         [Serializable] class CaveEntrance { public float u, v, z; public string kind; public bool underwater; }
         [Serializable] class CaveList { public CaveEntrance[] entrances; }
         [Serializable] class WaterDoc { public float[] probe; public string[] layers; }
         [Serializable] class Report
         {
-            public string unity, dir; public int heightmap_resolution, source_px, alphamap_layers, trees, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
+            public string unity, dir; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
         }
 
@@ -274,9 +275,30 @@ namespace JengaDunia
                 if (File.Exists(treePath))
                 {
                     var trees = JsonUtility.FromJson<Trees>(File.ReadAllText(treePath));
-                    var proto = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                    var prefab = PrefabUtility.SaveAsPrefabAsset(proto, "Assets/JengaDunia/tree.prefab");
-                    UnityEngine.Object.DestroyImmediate(proto);
+                    // The scatter's sidecar: the user's model (its *_LOD<n> meshes become a LODGroup on
+                    // import) and the draw distance; without one, a capsule stands in.
+                    var sidePath = treePath + ".jd-scatter.json";
+                    var scatterSide = File.Exists(sidePath) ? JsonUtility.FromJson<TreeSide>(File.ReadAllText(sidePath)) : null;
+                    GameObject prefab;
+                    if (scatterSide != null && !string.IsNullOrEmpty(scatterSide.model))
+                    {
+                        var asset = $"Assets/JengaDunia/{scatterSide.model}";
+                        File.Copy(Path.Combine(dir, scatterSide.model), asset, true);
+                        AssetDatabase.ImportAsset(asset, ImportAssetOptions.ForceUpdate);
+                        prefab = AssetDatabase.LoadAssetAtPath<GameObject>(asset);
+                        if (prefab == null) throw new Exception($"cannot import {scatterSide.model}");
+                        var lodGroup = prefab.GetComponent<LODGroup>();
+                        report.tree_lods = lodGroup != null ? lodGroup.lodCount : 1;
+                        report.tree_model = scatterSide.model;
+                        if (scatterSide.lods > 1 && report.tree_lods != scatterSide.lods)
+                            report.warnings.Add($"{scatterSide.model}: {scatterSide.lods} LODs exported, Unity's LODGroup has {report.tree_lods}");
+                    }
+                    else
+                    {
+                        var proto = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                        prefab = PrefabUtility.SaveAsPrefabAsset(proto, "Assets/JengaDunia/tree.prefab");
+                        UnityEngine.Object.DestroyImmediate(proto);
+                    }
                     data.treePrototypes = new[] { new TreePrototype { prefab = prefab } };
                     var inst = new List<TreeInstance>();
                     foreach (var t in trees.instances)
@@ -287,6 +309,13 @@ namespace JengaDunia
 
                 AssetDatabase.CreateAsset(data, "Assets/JengaDunia/Terrain.asset");
                 var go = Terrain.CreateTerrainGameObject(data);
+                var treeSide = Path.Combine(dir, "trees_unity.json.jd-scatter.json");
+                if (File.Exists(treeSide))
+                {
+                    var cull = JsonUtility.FromJson<TreeSide>(File.ReadAllText(treeSide)).cull_m;
+                    if (cull > 0) go.GetComponent<Terrain>().treeDistance = cull;
+                }
+                report.tree_distance = go.GetComponent<Terrain>().treeDistance;
                 go.transform.position = new Vector3(0, side.range_m[0], 0);
                 var scene = UnityEditor.SceneManagement.EditorSceneManager.GetActiveScene();
                 UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");

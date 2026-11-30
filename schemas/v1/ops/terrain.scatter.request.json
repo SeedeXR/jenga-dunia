@@ -25,7 +25,7 @@
       "default": null
     },
     "model": {
-      "description": "Instance your own model — a binary FBX mesh in the project's assets/ (metres, +Y up) — in `.glb`\noutput instead of the cone or the generated rock; wins over `rock` when both are given.",
+      "description": "Instance your own model — a binary FBX mesh in the project's assets/ (metres, +Y up) — in `.glb`\noutput instead of the cone or the generated rock; wins over `rock` when both are given.\nMeshes named `*LOD<n>` are its levels of detail: the GLB takes LOD 0; with `engine`, the\nfile is copied beside `path` for the engine to import with all its LODs (Unity: a\nLODGroup tree prototype; Unreal: static-mesh LODs on a hierarchical instanced mesh).",
       "type": [
         "string",
         "null"
@@ -73,6 +73,15 @@
       ],
       "default": null
     },
+    "cull_m": {
+      "description": "With `engine`: how far away the instances are still drawn, metres (Unity: the Terrain's\ntree distance; Unreal: the instances' cull distance). Unset leaves the engine's default.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "float",
+      "default": null
+    },
     "spacing_m": {
       "description": "Target spacing between points in metres (grid cell size); must be ≥ one sample spacing.",
       "type": "number",
@@ -98,6 +107,20 @@
         "null"
       ],
       "format": "float",
+      "default": null
+    },
+    "slope_deg": {
+      "description": "Only where the ground's slope lies in `[from, to]` degrees (needs the height layer): trees\noff cliffs, boulders on them.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "format": "float"
+      },
+      "minItems": 2,
+      "maxItems": 2,
       "default": null
     }
   },

@@ -201,8 +201,18 @@ try:
                 and bool(blend_types) and all("HEIGHT" in t.upper() for t in blend_types) \
                 and built["textures"] == 3 * sum(l["textured"] for l in built["layers"]) \
                 and multiplies == len(built["multiply_layers"])
+        # A scatter beside the profile (terrain.scatter {engine: "unreal"} → trees_unreal.csv): the
+        # model with its LODs on a HISM, one instance per row.
+        scatter_ok = True
+        trees = os.path.join(profile, "trees_unreal.csv")
+        if os.path.exists(trees):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import jd_scatter
+            s = jd_scatter.build(trees)
+            report["scatter"] = s
+            scatter_ok = s["instances"] == s["rows"] and s["lods"] == (s["lods_exported"] or 1)
         # The profile promises a 16-bit grayscale heightmap and 8-bit grayscale weightmaps.
-        report["ok"] = cave_ok and mat_ok and (
+        report["ok"] = cave_ok and mat_ok and scatter_ok and (
             bool(hm.get("size"))
             and fmt(hm) == "TSF G16"
             and all(fmt(v) == "TSF G8" for v in weights.values())

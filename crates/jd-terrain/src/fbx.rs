@@ -685,11 +685,36 @@ mod tests {
         assert!(
             FbxMesh {
                 positions: vec![],
-                triangles: vec![]
+                triangles: vec![],
+                lods: 1,
             }
             .to_grid_mesh()
             .is_err()
         );
+    }
+
+    #[test]
+    fn lods_named_lod_n_count_and_only_lod_0_is_read() {
+        // Blender's three-LOD tree: 51, 23 and 13 quads/n-gons; LOD 0 alone is the mesh.
+        let m = read_fbx_mesh_bytes(include_bytes!("../../../fixtures/lod-tree.fbx")).expect("fbx");
+        assert_eq!(m.lods, 3);
+        let top = m.positions.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+        assert!(
+            (top - 9.0).abs() < 1e-3,
+            "the crown's tip at 9 m, +Y up: {top}"
+        );
+        // LOD 0 only: its 24-sided cylinder and cone, not the coarser copies stacked on it.
+        assert_eq!(m.positions.len(), 24 * 2 + 24 + 1);
+        assert_eq!(lod_of("Tree_LOD12"), Some(12));
+        assert_eq!(
+            lod_of("Tree_LOD1.001"),
+            Some(1),
+            "Blender's duplicate suffix"
+        );
+        assert_eq!(lod_of("Rock"), None);
+        assert_eq!(lod_of("lodge"), None);
+        assert_eq!(lod_of("Flood2"), None, "not an _LOD suffix");
+        assert_eq!(lod_of("X_LOD4294967295"), None, "absurd index: not a LOD");
     }
 
     #[test]
@@ -1120,6 +1145,23 @@ pub struct FbxMesh {
     pub positions: Vec<[f64; 3]>,
     /// Triangle indices.
     pub triangles: Vec<[u32; 3]>,
+    /// Levels of detail in the file: meshes named `*_LOD<n>` (Unity's and Unreal's convention)
+    /// are LOD n; only the finest level found (and unnamed meshes) is read. 1 without such names.
+    pub lods: u32,
+}
+
+/// The LOD index of a node named `…LOD<n>` (any case), if it is one.
+/// The `_LOD<n>` suffix (any case) — Blender's duplicate suffix (`.001`) aside; up to LOD 255.
+fn lod_of(name: &str) -> Option<u32> {
+    let lower = name.to_ascii_lowercase();
+    let stem = match lower.rsplit_once('.') {
+        Some((s, d)) if !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) => s,
+        _ => &lower,
+    };
+    let (_, n) = stem.rsplit_once("_lod")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| n.parse::<u8>().ok().map(u32::from))
+        .flatten()
 }
 
 impl FbxMesh {
@@ -1273,12 +1315,26 @@ pub fn read_fbx_mesh_bytes(bytes: &[u8]) -> JdResult<FbxMesh> {
     let mut mesh = FbxMesh {
         positions: Vec::new(),
         triangles: Vec::new(),
+        lods: 1,
     };
-    for geom in objects
+    let geoms: Vec<&RN> = objects
         .kids
         .iter()
         .filter(|n| n.name == "Geometry" && n.str_at(2) == Some("Mesh"))
-    {
+        .collect();
+    // A binary FBX names a node "Tree_LOD1\0\x01Model".
+    let lod_for = |geom: &RN| {
+        geom.id()
+            .and_then(|id| parent_of.get(&id))
+            .and_then(|m| models.get(m))
+            .and_then(|m| m.str_at(1))
+            .and_then(|n| lod_of(n.split('\0').next().unwrap_or(n)))
+    };
+    let levels: std::collections::BTreeSet<u32> = geoms.iter().filter_map(|g| lod_for(g)).collect();
+    // The finest level is the base, whether it is numbered 0 or (as some packs do) 1.
+    let base = levels.first().copied();
+    mesh.lods = (levels.len() as u32).max(1);
+    for geom in geoms {
         let verts = geom
             .child("Vertices")
             .and_then(RN::f64s)
@@ -1291,6 +1347,9 @@ pub fn read_fbx_mesh_bytes(bytes: &[u8]) -> JdResult<FbxMesh> {
             .id()
             .and_then(|id| parent_of.get(&id))
             .and_then(|m| models.get(m));
+        if lod_for(geom).is_some_and(|l| Some(l) != base) {
+            continue;
+        }
         let (t, r, s) = match model {
             Some(m) => (
                 m.p70("Lcl Translation").unwrap_or_default(),

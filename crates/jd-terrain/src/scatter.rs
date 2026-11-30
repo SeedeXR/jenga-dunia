@@ -27,6 +27,10 @@ pub struct ScatterParams {
     /// not placed, young ones carry `age` < 1 (writers scale by it). Omit for the full-grown population.
     #[serde(default)]
     pub time: Option<f32>,
+    /// Only where the ground's slope lies in `[from, to]` degrees (needs the height layer): trees
+    /// off cliffs, boulders on them.
+    #[serde(default)]
+    pub slope_deg: Option<[f32; 2]>,
 }
 fn one() -> f32 {
     1.0
@@ -107,6 +111,17 @@ pub fn scatter_points(
     {
         return Err(JdError::invalid("height", "height and mask sizes differ"));
     }
+    if let Some([a, b]) = p.slope_deg {
+        if !(a.is_finite() && b.is_finite() && a <= b) {
+            return Err(JdError::invalid(
+                "slope_deg",
+                "a band is [from, to] with from ≤ to",
+            ));
+        }
+        if height.is_none() {
+            return Err(JdError::invalid("slope_deg", "needs the height layer"));
+        }
+    }
     let nx = (extent_m[0] / p.spacing_m as f64).ceil() as u64;
     let ny = (extent_m[1] / p.spacing_m as f64).ceil() as u64;
     if nx * ny > 50_000_000 {
@@ -143,6 +158,22 @@ pub fn scatter_points(
                     continue;
                 }
                 let z = height.map_or(0.0, |hf| sample(hf, extent_m, u, v));
+                if let (Some([lo, hi]), Some(hf)) = (p.slope_deg, height) {
+                    // Central differences one cell apart, held inside the world at its edges.
+                    let at = |du: f32, dv: f32| {
+                        let (a, b) = (
+                            (u + du).clamp(0.0, extent_m[0] as f32),
+                            (v + dv).clamp(0.0, extent_m[1] as f32),
+                        );
+                        (sample(hf, extent_m, a, b), a, b)
+                    };
+                    let ((e, ea, _), (w, wa, _)) = (at(cell, 0.0), at(-cell, 0.0));
+                    let ((n, _, nb), (s, _, sb)) = (at(0.0, cell), at(0.0, -cell));
+                    let g = ((e - w) / (ea - wa).max(1e-6)).hypot((n - s) / (nb - sb).max(1e-6));
+                    if !(lo..=hi).contains(&g.atan().to_degrees()) {
+                        continue;
+                    }
+                }
                 out.push(ScatterPoint { u, v, z, r, age });
             }
         }
@@ -453,6 +484,7 @@ mod tests {
                     jitter: 1.0,
                     seed: 3,
                     time,
+                    slope_deg: None,
                 },
             )
             .expect("scatter")
@@ -489,7 +521,8 @@ mod tests {
                     spacing_m: 20.0,
                     jitter: 1.0,
                     seed: 3,
-                    time: Some(1.5)
+                    time: Some(1.5),
+                    slope_deg: None,
                 }
             )
             .is_err()
@@ -578,6 +611,36 @@ mod tests {
     }
 
     #[test]
+    fn a_slope_band_keeps_points_on_the_slopes_it_names() {
+        // 10 m cells: a 45° ramp over the west half (10 m up per cell), flat to the east.
+        let mut full = Heightfield::new(64, 64, 64, 0).expect("hf");
+        full.fill_with(|_, _| 1.0);
+        let mut h = full.clone();
+        h.fill_with(|x, _| 10.0 * (x.min(32) as f32));
+        let p = |slope_deg| ScatterParams {
+            spacing_m: 20.0,
+            jitter: 0.0,
+            seed: 1,
+            time: None,
+            slope_deg,
+        };
+        let steep =
+            scatter_points(&full, Some(&h), [640.0, 640.0], &p(Some([30.0, 60.0]))).expect("steep");
+        let flat =
+            scatter_points(&full, Some(&h), [640.0, 640.0], &p(Some([0.0, 10.0]))).expect("flat");
+        assert!(
+            !steep.is_empty() && steep.iter().all(|q| q.u < 330.0),
+            "ramp only"
+        );
+        assert!(
+            !flat.is_empty() && flat.iter().all(|q| q.u > 310.0),
+            "flat only"
+        );
+        assert!(scatter_points(&full, None, [640.0, 640.0], &p(Some([0.0, 10.0]))).is_err());
+        assert!(scatter_points(&full, Some(&h), [640.0, 640.0], &p(Some([20.0, 10.0]))).is_err());
+    }
+
+    #[test]
     fn density_controls_count_points_stay_inside_and_results_are_deterministic() {
         let mut full = Heightfield::new(64, 64, 64, 0).expect("hf");
         full.fill_with(|_, _| 1.0);
@@ -586,6 +649,7 @@ mod tests {
             jitter: 1.0,
             seed: 7,
             time: None,
+            slope_deg: None,
         };
         let pts = scatter_points(&full, None, [640.0, 640.0], &p).expect("scatter");
         assert_eq!(pts.len(), 64 * 64, "density 1 keeps every candidate");
