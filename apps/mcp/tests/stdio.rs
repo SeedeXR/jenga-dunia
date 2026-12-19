@@ -8,6 +8,10 @@ use serde_json::{Map, Value, json};
 
 async fn connect(args: &[&str]) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_jd-mcp"));
+    // No Mimea from the developer's machine: the scenario's terrain.mimea step runs the same everywhere.
+    cmd.env_remove("MIMEA_BIN")
+        .env_remove("MIMEA_PRESETS")
+        .env("PATH", smoke_path());
     cmd.args(args).env("JD_LOG", "warn");
     let transport = TokioChildProcess::new(cmd).expect("spawn jd-mcp");
     ().serve(transport).await.expect("MCP handshake")

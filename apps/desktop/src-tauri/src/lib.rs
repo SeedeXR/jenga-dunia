@@ -275,7 +275,7 @@ pub fn run() {
     let handle = Arc::new(OnceLock::new());
     let engine = match jd_ipc::ClientConfig::from_env("editor") {
         None => Engine::Local {
-            registry: Registry::with_builtins(),
+            registry: jd_plugins::registry(),
             ctx: Context::default(),
         },
         Some(cfg) => match connect_engine(cfg, handle.clone()) {

@@ -195,6 +195,11 @@
     "scope": "none"
   },
   {
+    "id": "plugins.list",
+    "description": "The plugins in this build (their plugin.json: id, version, the operations they add, their engine add-ons, the external tools they call) and whether those tools are installed",
+    "scope": "none"
+  },
+  {
     "id": "project.add_attribution",
     "description": "Record a data-source notice on the project (journaled; deduplicated by source + text) so exports carry it",
     "scope": "project-write"
@@ -318,6 +323,11 @@
     "id": "terrain.measure",
     "description": "A layer's landform fingerprint — relief, hypsometric integral, slope mean / median / 90th percentile and 5° histogram, and the share of each geomorphon (flat, peak, ridge, shoulder, spur, slope, hollow, footslope, valley, pit) — to compare a generated world with a real DEM of the same landform",
     "scope": "project-read"
+  },
+  {
+    "id": "terrain.mimea",
+    "description": "Plant Mimea vegetation (mimea-instances v1): scatter points from a density mask, give each a species its habitat admits (land, or a sea plant's depth band from `mimea info`), and the local wind (MicroMet: ridges faster, hollows slower, turned along slopes) and near-bed water flow (Airy waves × exposure + drift current); writes the instances, the world weather and, when the `mimea` binary is found, the plants' seed variants",
+    "scope": "export"
   },
   {
     "id": "terrain.preview",

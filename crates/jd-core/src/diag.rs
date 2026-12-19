@@ -43,7 +43,8 @@ const OPTIONAL_TOOLS: &[&str] = &[
     "toktx",
 ];
 
-fn which(name: &str) -> Option<String> {
+/// The full path of `name` on PATH (Windows: honouring PATHEXT), if any.
+pub fn which(name: &str) -> Option<String> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
         let candidate = dir.join(name);

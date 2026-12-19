@@ -109,6 +109,13 @@ pub fn road_ribbon(
 /// at it stays on top whichever the engine uses (bilinear sinks up to ~0.1 m on rough 4 m cells,
 /// measured in Unity).
 pub(crate) fn top_of(h: &Heightfield, x: f32, y: f32) -> f32 {
+    let (a, b) = splits(h, x, y);
+    a.max(b)
+}
+
+/// The heights at fractional sample `(x, y)` (clamped) on the cell's two triangulations: split
+/// south-west–north-east and south-east–north-west.
+pub fn splits(h: &Heightfield, x: f32, y: f32) -> (f32, f32) {
     let (w, ht) = (h.width(), h.height());
     let (x, y) = (x.clamp(0.0, (w - 1) as f32), y.clamp(0.0, (ht - 1) as f32));
     let (x0, y0) = (
@@ -128,7 +135,7 @@ pub(crate) fn top_of(h: &Heightfield, x: f32, y: f32) -> f32 {
     } else {
         d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fy)
     };
-    sw_ne.max(se_nw)
+    (sw_ne, se_nw)
 }
 
 /// Area-weighted vertex normals for `m`'s triangles (replacing any), each triangle turned to face

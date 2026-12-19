@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use clap::Parser;
 use eframe::egui_wgpu;
-use jd_core::{Context, Registry};
+use jd_core::Context;
 
 #[derive(Parser)]
 #[command(
@@ -38,7 +38,7 @@ struct Args {
 fn main() -> ExitCode {
     let args = Args::parse();
     init_logging();
-    let server = match jd_ipc::Server::bind(Registry::with_builtins(), Context::default()) {
+    let server = match jd_ipc::Server::bind(jd_plugins::registry(), Context::default()) {
         Ok(s) => Arc::new(s),
         Err(e) => {
             tracing::error!(

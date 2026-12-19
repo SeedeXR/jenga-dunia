@@ -1,5 +1,5 @@
 {
-  "about": "Every 2026-11-30 feature (Terrain3D leftovers F1–F4, World Machine / Gaea G1–G13), one step at a time. Run by apps/cli/tests/cli.rs (the `jd` binary, a process per step) and apps/mcp/tests/stdio.rs (the `jd-mcp` server). `{proj}` is the project folder; `save` keeps a result field (JSON pointer) for later steps as `{name}`; `files` must exist under the project folder afterwards.",
+  "about": "Every 2026-11-30 feature and the Mimea planting (Terrain3D leftovers F1–F4, World Machine / Gaea G1–G13), one step at a time. Run by apps/cli/tests/cli.rs (the `jd` binary, a process per step) and apps/mcp/tests/stdio.rs (the `jd-mcp` server). `{proj}` is the project folder; `save` keeps a result field (JSON pointer) for later steps as `{name}`; `files` must exist under the project folder afterwards.",
   "steps": [
     { "op": "project.create", "params": { "path": "{proj}", "name": "Smoke", "world": { "extent_m": [1024.0, 1024.0], "resolution_px": [129, 129], "tile_size": 128, "halo": 2, "origin": [0.0, 0.0], "seed": 5 } } },
     { "op": "graph.evaluate", "params": {} },
@@ -34,6 +34,7 @@
     { "op": "terrain.export_heightmap", "params": { "layer": "height", "path": "region.tif", "format": "tiff32", "region_m": [200.0, 200.0, 600.0, 600.0] }, "expect": { "/size_px/0": "number" }, "files": ["exports/region.tif"] },
     { "op": "terrain.export_mesh", "params": { "path": "region.glb", "step": 1, "region_m": [200.0, 200.0, 600.0, 600.0], "region_centred": true, "collision": 2 }, "expect": { "/region_centre_m/0": "number", "/collision/region_centre_m/0": "number" }, "files": ["exports/region.glb", "exports/region.glb.jd-region.json", "exports/region_collision.glb"] },
     { "op": "terrain.export_profile", "params": { "profile": "unreal", "dir": "ue", "roads": true, "cliffs": { "min_slope_deg": 20.0 }, "nav": { "blocked": "walk_blocked" } }, "files": ["exports/ue/heightmap.png", "exports/ue/roads.glb", "exports/ue/roads.json", "exports/ue/nav.json"] },
-    { "op": "terrain.export_profile", "params": { "profile": "unity", "dir": "un", "tiles": 2, "shared_edges": true, "roads": true }, "files": ["exports/un/roads.fbx"] }
+    { "op": "terrain.export_profile", "params": { "profile": "unity", "dir": "un", "tiles": 2, "shared_edges": true, "roads": true }, "files": ["exports/un/roads.fbx"] },
+    { "op": "terrain.mimea", "params": { "mask": "height", "path": "veg/plants.json", "spacing_m": 64.0, "seed": 2, "species": [{ "preset": "oak", "variants": 2 }, { "preset": "kelp", "habitat": { "medium": "water", "depth_m": [2.0, 20.0] } }], "cull_m": 300.0 }, "expect": { "/count": "number", "/variants": "array" }, "files": ["exports/veg/plants.json", "exports/veg/plants_weather.json"] }
   ]
 }

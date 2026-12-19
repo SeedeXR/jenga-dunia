@@ -1,0 +1,19 @@
+{
+  "id": "mimea",
+  "name": "Mimea vegetation",
+  "version": "0.1.0",
+  "description": "Plants a world with Mimea's vegetation: each point of a mask grows a species its habitat admits (land, or a sea plant's measured depth band), carrying the wind its spot on the terrain gets and the water flow on the seabed; Mimea's own importers then place the plants with their motion in Blender, Unreal, Unity and Maya.",
+  "authors": ["Jenga Dunia", "Mimea"],
+  "license": "MIT",
+  "homepage": "https://github.com/SeedeXR/mimea-3d",
+  "jd": ">=0.0.1",
+  "ops": ["terrain.mimea"],
+  "tools": [{ "name": "mimea", "env": "MIMEA_BIN", "required": false, "why": "generates the plants' assets; without it only the instances and the weather are written" }],
+  "engines": {
+    "blender": "blender/jenga_dunia_mimea",
+    "unreal": "unreal/jd_mimea.py",
+    "unity": "unity/Editor/JengaDuniaMimea.cs",
+    "maya": "maya/jd_mimea_maya.py"
+  },
+  "docs": "../../docs/user/mimea.md"
+}

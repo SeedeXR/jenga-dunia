@@ -381,7 +381,7 @@ async fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let server = JdServer {
-        registry: Registry::with_builtins(),
+        registry: jd_plugins::registry(),
         ctx: Context::default(),
         scopes: Arc::new(cli.scopes),
         workspace: cli.workspace,

@@ -8,6 +8,10 @@ add-on runs `jd export mesh` (textured glTF, metres, +Y up, world-centred) and o
 `jd op terrain.scatter … .glb` (instances via EXT_mesh_gpu_instancing), then imports both with
 Blender's glTF importer into a collection named after the project.
 
+Every imported terrain object remembers where it came from — custom properties `jd_project`,
+`jd_layer`, `jd_step` (the mesh's grid step) and, for a region, `jd_region` / `jd_region_centred` —
+so plugins (plugins/<id>/blender/, e.g. Mimea vegetation) can act on the selected terrain.
+
 Requires the `jd` executable: on PATH, in the JD_BIN environment variable, or set in the
 add-on preferences.
 """
@@ -91,6 +95,10 @@ def import_project(context, binary, project, layer, step, texture, scatter_mask,
     bpy.ops.import_scene.gltf(filepath=mesh_path)
     terrain = [o for o in bpy.data.objects if o not in before]
     _adopt(terrain, collection, f"JD {name}")
+    for o in terrain:  # where it came from, for plugins acting on the selected terrain
+        o["jd_project"], o["jd_layer"], o["jd_step"] = project, layer, int(report.get("step", 1))
+        if region:
+            o["jd_region"], o["jd_region_centred"] = [float(c) for c in region], bool(region_centred)
     if region and region_centred:
         # The export frame's x east, z south is Blender's x, −y (glTF +Y up → Blender +Z).
         centre = report.get("region_centre_m")

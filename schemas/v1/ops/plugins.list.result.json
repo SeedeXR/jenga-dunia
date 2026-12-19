@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PluginList",
+  "description": "`plugins.list` result.",
+  "type": "object",
+  "properties": {
+    "plugins": {
+      "description": "The plugins compiled into this build.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Installed"
+      }
+    }
+  },
+  "required": [
+    "plugins"
+  ],
+  "$defs": {
+    "Installed": {
+      "description": "A plugin as `plugins.list` reports it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable id (its folder under `plugins/` and its Cargo feature).",
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The plugin's own version.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it does.",
+          "type": "string"
+        },
+        "authors": {
+          "description": "Who wrote it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "license": {
+          "description": "SPDX licence.",
+          "type": "string"
+        },
+        "homepage": {
+          "description": "Where to read more.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "jd": {
+          "description": "The Jenga Dunia versions it works with (a semver requirement).",
+          "type": "string"
+        },
+        "ops": {
+          "description": "The operations it adds.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tools": {
+          "description": "External programs it calls.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tool"
+          },
+          "default": []
+        },
+        "engines": {
+          "description": "Its add-on for each engine or DCC, relative to the plugin's folder.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "docs": {
+          "description": "Its user guide, relative to the plugin's folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "found": {
+          "description": "Each tool and where it was found (null = not found: from its env variable, else PATH).",
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "description",
+        "license",
+        "jd",
+        "ops",
+        "found"
+      ]
+    },
+    "Tool": {
+      "description": "An external program a plugin calls.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Its executable's name (looked up on PATH).",
+          "type": "string"
+        },
+        "env": {
+          "description": "The environment variable that points at it, if any.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "required": {
+          "description": "Whether the plugin cannot work without it.",
+          "type": "boolean",
+          "default": false
+        },
+        "why": {
+          "description": "What it is needed for.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  }
+}

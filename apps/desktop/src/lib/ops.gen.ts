@@ -1256,6 +1256,53 @@ export type OceanWavesResult = {
   "components": WaveComponent[];
 };
 
+export type PluginsListRequest = Record<string, unknown>;
+
+export type Tool = {
+  /** Its executable's name (looked up on PATH). */
+  "name": string;
+  /** The environment variable that points at it, if any. */
+  "env"?: string | null;
+  /** Whether the plugin cannot work without it. */
+  "required"?: boolean;
+  /** What it is needed for. */
+  "why"?: string;
+};
+
+export type Installed = {
+  /** Stable id (its folder under `plugins/` and its Cargo feature). */
+  "id": string;
+  /** Display name. */
+  "name": string;
+  /** The plugin's own version. */
+  "version": string;
+  /** What it does. */
+  "description": string;
+  /** Who wrote it. */
+  "authors"?: string[];
+  /** SPDX licence. */
+  "license": string;
+  /** Where to read more. */
+  "homepage"?: string | null;
+  /** The Jenga Dunia versions it works with (a semver requirement). */
+  "jd": string;
+  /** The operations it adds. */
+  "ops": string[];
+  /** External programs it calls. */
+  "tools"?: Tool[];
+  /** Its add-on for each engine or DCC, relative to the plugin's folder. */
+  "engines"?: Record<string, string>;
+  /** Its user guide, relative to the plugin's folder. */
+  "docs"?: string | null;
+  /** Each tool and where it was found (null = not found: from its env variable, else PATH). */
+  "found": (string | null)[];
+};
+
+export type PluginsListResult = {
+  /** The plugins compiled into this build. */
+  "plugins": Installed[];
+};
+
 export type ProjectAddAttributionRequest = {
   /** Source name (e.g. "Copernicus DEM GLO-30"). */
   "source": string;
@@ -2170,6 +2217,129 @@ export type TerrainMeasureResult = {
   "geomorphons": Record<string, number>;
   /** The `search_m` the geomorphons used. */
   "search_m": number;
+};
+
+export type Medium = "air" | "water";
+
+export type Habitat = {
+  /** `air` (land plants) or `water` (sea plants). */
+  "medium"?: Medium;
+  /** Depth band for sea plants, metres `[min, max]`; either end may be open (null). */
+  "depth_m"?: [number | null, number | null] | null;
+};
+
+export type MimeaSpecies = {
+  /** A Mimea preset: a `.species` path (relative: the project's `assets/`, then
+`presets_dir`) or a bare name found under `presets_dir`. */
+  "preset": string;
+  /** Share where several species can grow (> 0). */
+  "weight"?: number;
+  /** Seed variants to generate, 1..=16. */
+  "variants"?: number;
+  /** Where it grows; unset = what `mimea info` reports (land when it reports nothing). */
+  "habitat"?: Habitat | null;
+};
+
+export type MimeaSea = {
+  /** Water depth layer, metres. */
+  "depth": string;
+  /** Wave exposure layer (0..2); unset = 1. */
+  "exposure"?: string | null;
+  /** Current direction layer (degrees clockwise from north, toward); unset = the wind's. */
+  "current"?: string | null;
+  /** Fetch for the waves, km; unset = a fully developed sea. */
+  "fetch_km"?: number | null;
+};
+
+export type TerrainMimeaRequest = {
+  /** 0..1 density mask layer: where plants may grow (unset = everywhere, density 1). */
+  "mask"?: string | null;
+  /** Height layer: the plants' `y` and the terrain wind (null = flat, no terrain wind). */
+  "height"?: string | null;
+  /** The species to plant; each point grows one whose habitat it lies in (weighted). */
+  "species": MimeaSpecies[];
+  /** The `mimea-instances` file to write (`.json`); relative paths resolve against the
+project's `exports/`. The weather (`<stem>_weather.json`) and the plants' assets
+(`<stem>_plants/`) go beside it. */
+  "path": string;
+  /** Sea layers, for sea plants: without them every point counts as land. */
+  "sea"?: MimeaSea | null;
+  /** Where bare preset names are looked up (searched recursively for `<name>.species`;
+unset: `MIMEA_PRESETS`). */
+  "presets_dir"?: string | null;
+  /** Terrain curvature length scale, metres: about half the distance from a ridge to the
+next valley (MicroMet's η). */
+  "curvature_m"?: number;
+  /** Asset formats Mimea writes (`glb`, `fbx`, `usda`). */
+  "formats"?: string[];
+  /** How far away the plants are still drawn, metres (the engines' cull distance). */
+  "cull_m"?: number | null;
+  /** Whether the plants cast shadows (unset = the engine's default, yes). */
+  "cast_shadows"?: boolean | null;
+  /** The engine whose terrain the plants stand on: its terrain is drawn from corner-aligned
+samples (Unity: a 2ⁿ+1 square; Unreal: the field's size), not the mesh export's cell
+centres. Unset = the mesh export (Blender, Maya, glTF) at `step`. */
+  "engine"?: EngineProfile | null;
+  /** With `engine`: the profile export's `tiles` (tiles per side; 1 = one terrain). */
+  "tiles"?: number;
+  /** With `engine` and `tiles` > 1: the profile export's `shared_edges`. */
+  "shared_edges"?: boolean;
+  /** Without `engine`: the mesh export's `step` (`terrain.export_mesh` reports it; 1 = every
+sample), so the plants stand on the mesh the terrain was imported as. */
+  "step"?: number;
+  /** Only this rectangle of the world, metres from the south-west corner `[u0, v0, u1, v1]` —
+a region import's (`terrain.export_mesh` `region_m`). */
+  "region_m"?: [number, number, number, number] | null;
+  /** Target spacing between points in metres (grid cell size); must be ≥ one sample spacing. */
+  "spacing_m": number;
+  /** Random offset inside the cell, 0 (regular grid) .. 1 (anywhere in the cell). */
+  "jitter"?: number;
+  /** Seed for the jitter and the density test. */
+  "seed"?: number;
+  /** Timeline position 0..1: the population grows over the timeline — every instance has a
+birth time spread across it and matures over the following half; unborn instances are
+not placed, young ones carry `age` < 1 (writers scale by it). Omit for the full-grown population. */
+  "time"?: number | null;
+  /** Only where the ground's slope lies in `[from, to]` degrees (needs the height layer): trees
+off cliffs, boulders on them. */
+  "slope_deg"?: [number, number] | null;
+  /** 0..1: tilt each instance towards the ground's normal (0 = upright trees, 1 = rocks lying on
+the slope; needs the height layer). */
+  "align"?: number;
+};
+
+export type SeaWeather = {
+  /** Significant wave height, m. */
+  "wave_height_m": number;
+  /** Peak period, s. */
+  "period_s": number;
+  /** Reference bed depth the `water` factors are relative to, m (the plants' median depth). */
+  "depth_m": number;
+  /** Wind-drift current, m/s (3 % of the wind [E]). */
+  "current_mps": number;
+  /** Direction the current flows toward, degrees from +x toward +z. */
+  "current_toward_deg": number;
+};
+
+export type TerrainMimeaResult = {
+  /** The instances file. */
+  "path": string;
+  /** The weather file. */
+  "weather": string;
+  /** The assets directory (null when no `mimea` binary was found). */
+  "assets_dir"?: string | null;
+  /** Plants placed. */
+  "count": number;
+  /** Scatter points no species' habitat admitted. */
+  "dropped": number;
+  /** Variant names, in the instances file's order. */
+  "variants": string[];
+  /** Instances file size, bytes. */
+  "bytes": number;
+  /** Time spent in `mimea` (info and generation), milliseconds. */
+  "mimea_ms": number;
+  /** The world weather written. */
+  "sea"?: SeaWeather | null;
 };
 
 export type TerrainPreviewRequest = {
@@ -3694,6 +3864,8 @@ export interface JdOps {
   "ocean.bake": { request: OceanBakeRequest; result: OceanBakeResult };
   /** Wind sea for a wind speed and fetch (JONSWAP growth capped at the fully developed Pierson–Moskowitz sea): significant height, peak period and wavelength, breaking depth, and the Gerstner components the viewport animates */
   "ocean.waves": { request: OceanWavesRequest; result: OceanWavesResult };
+  /** The plugins in this build (their plugin.json: id, version, the operations they add, their engine add-ons, the external tools they call) and whether those tools are installed */
+  "plugins.list": { request: PluginsListRequest; result: PluginsListResult };
   /** Record a data-source notice on the project (journaled; deduplicated by source + text) so exports carry it */
   "project.add_attribution": { request: ProjectAddAttributionRequest; result: ProjectAddAttributionResult };
   /** Evict the oldest cached layer blobs until the project's cache fits `settings.cache_limit_bytes` (the cache is disposable); reports what is left */
@@ -3744,6 +3916,8 @@ export interface JdOps {
   "terrain.layers": { request: TerrainLayersRequest; result: TerrainLayersResult };
   /** A layer's landform fingerprint — relief, hypsometric integral, slope mean / median / 90th percentile and 5° histogram, and the share of each geomorphon (flat, peak, ridge, shoulder, spur, slope, hollow, footslope, valley, pit) — to compare a generated world with a real DEM of the same landform */
   "terrain.measure": { request: TerrainMeasureRequest; result: TerrainMeasureResult };
+  /** Plant Mimea vegetation (mimea-instances v1): scatter points from a density mask, give each a species its habitat admits (land, or a sea plant's depth band from `mimea info`), and the local wind (MicroMet: ridges faster, hollows slower, turned along slopes) and near-bed water flow (Airy waves × exposure + drift current); writes the instances, the world weather and, when the `mimea` binary is found, the plants' seed variants */
+  "terrain.mimea": { request: TerrainMimeaRequest; result: TerrainMimeaResult };
   /** Downsampled u16 preview of a layer (base64) for agents and viewers */
   "terrain.preview": { request: TerrainPreviewRequest; result: TerrainPreviewResult };
   /** Generate seeded, faceted boulders as .glb meshes (icosphere squashed and displaced by value noise, flat base, flat shading) — scatter proxies and props */

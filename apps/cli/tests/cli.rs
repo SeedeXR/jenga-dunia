@@ -503,6 +503,9 @@ fn the_new_features_scenario_runs_through_the_cli() {
         let op = step["op"].as_str().expect("op");
         let params = smoke_params(step, &saved);
         let mut cmd = jd();
+        cmd.env_remove("MIMEA_BIN")
+            .env_remove("MIMEA_PRESETS")
+            .env("PATH", smoke_path());
         cmd.args(["--json", "op", op]);
         if op != "project.create" {
             cmd.arg("--project").arg(&proj);

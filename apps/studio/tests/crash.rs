@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 
-use jd_core::{Context, Registry};
+use jd_core::Context;
 
 #[test]
 fn a_panic_on_the_window_thread_writes_a_crash_report() {
-    let server = Arc::new(
-        jd_ipc::Server::bind(Registry::with_builtins(), Context::default()).expect("bind"),
-    );
+    let server =
+        Arc::new(jd_ipc::Server::bind(jd_plugins::registry(), Context::default()).expect("bind"));
     jd_studio::crash::install(server);
     let dir = std::env::temp_dir().join("jenga-dunia").join("crashes");
     let before: Vec<_> = std::fs::read_dir(&dir)

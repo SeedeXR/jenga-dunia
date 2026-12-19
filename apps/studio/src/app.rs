@@ -73,6 +73,8 @@ enum Tag {
     Jobs,
     /// `graph.kinds`, once (the Layers section's `+`).
     Kinds,
+    /// `plugins.list`, once (the Plugins section; a plugin's controls show when it is installed).
+    Plugins,
     /// `graph.sculpt_target` for the brush: its strokes node, then sculpting.
     SculptTarget,
     /// An export or bake: busy while it runs and logged, as a button's op, but nothing on screen
@@ -261,6 +263,8 @@ pub struct StudioApp {
     scatter: ScatterLook,
     scatter_points: Option<Vec<[f32; 5]>>,
     scatter_model: String,
+    /// Mimea presets to plant from the scatter's mask (comma-separated names or .species paths).
+    mimea_species: String,
     /// The toolbar's colour layer (the desktop's `colorLayer`): drawn on the terrain instead of
     /// the height ramp; and one chosen before it is published (a simulation layer just added),
     /// adopted by the evaluation that publishes it.
@@ -296,6 +300,8 @@ pub struct StudioApp {
     /// The Layers section: the node kinds (`graph.kinds`), its add / search / collapsed state, and
     /// the node selected by a row (sent to the Editor as `selection`).
     kinds: Vec<Value>,
+    /// The plugins in this build (`plugins.list`), fetched once at start.
+    plugins: Option<Vec<Value>>,
     stack: StackPanel,
     selected_node: Option<String>,
     /// Real world's fields, and the Reference image section's path and `media.metadata`.
@@ -923,6 +929,7 @@ impl StudioApp {
             scatter: ScatterLook::of(&Value::Null),
             scatter_points: None,
             scatter_model: String::new(),
+            mimea_species: String::new(),
             color_layer: None,
             pending_color: None,
             materials: Vec::new(),
@@ -932,6 +939,7 @@ impl StudioApp {
             export: ExportPanel::default(),
             geo: GeoPanel::default(),
             kinds: Vec::new(),
+            plugins: None,
             stack: StackPanel::default(),
             selected_node: None,
             preview_max_px: PREVIEW_MAX_PX,
@@ -1484,6 +1492,9 @@ impl StudioApp {
                 if self.kinds.is_empty() {
                     self.invoke(Tag::Kinds, "graph.kinds", json!({}));
                 }
+                if self.plugins.is_none() {
+                    self.invoke(Tag::Plugins, "plugins.list", json!({}));
+                }
                 self.invoke(Tag::Layers, "terrain.layers", json!({}));
             }
             Tag::InfoOnly => {
@@ -1593,6 +1604,15 @@ impl StudioApp {
                 if let Some(k) = r.result.as_ref().and_then(Value::as_array) {
                     self.kinds = k.clone();
                 }
+            }
+            Tag::Plugins => {
+                // A build without `plugins.list` (an older engine) has no plugins: nothing to show.
+                self.plugins = Some(
+                    r.result
+                        .as_ref()
+                        .and_then(|v| v["plugins"].as_array().cloned())
+                        .unwrap_or_default(),
+                );
             }
             Tag::Jobs => {
                 self.jobs = r
@@ -5343,6 +5363,30 @@ impl StudioApp {
         json!({ "mask": self.scatter.mask.clone().unwrap_or_default(), "height": height, "spacing_m": look["spacing_m"], "seed": look["seed"], "follow_time": self.scatter.grow })
     }
 
+    /// `terrain.mimea` from the scatter settings, the species field and the published sea layers.
+    fn mimea_request(&self) -> Option<Value> {
+        let mask = self.scatter.mask.clone()?;
+        let species: Vec<Value> = self
+            .mimea_species
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| json!({ "preset": s }))
+            .collect();
+        if species.is_empty() {
+            return None;
+        }
+        let mut p = self.scatter_request();
+        p.as_object_mut()?.remove("follow_time");
+        p["species"] = json!(species);
+        p["path"] = json!(format!("{mask}_mimea.json"));
+        let has = |l: &str| self.layers.iter().any(|x| x == l);
+        if has("depth") {
+            p["sea"] = json!({ "depth": "depth", "exposure": has("exposure").then_some("exposure"), "current": has("current").then_some("current") });
+        }
+        Some(p)
+    }
+
     /// Place: the points for the viewport.
     fn place_scatter(&mut self) {
         if self.scatter.mask.is_some() {
@@ -5440,7 +5484,7 @@ impl StudioApp {
         }
         let ready = self.scatter.mask.is_some() && self.busy == 0;
         let placed = self.scatter_points.as_ref().map(Vec::len);
-        let (mut place, mut export, mut paint) = (false, false, false);
+        let (mut place, mut export, mut paint, mut plant) = (false, false, false, false);
         ui.horizontal_wrapped(|ui| {
             place = look::button(ui, None, "Place", false, ready)
                 .on_hover_text("Place instances from the mask (one jittered candidate per spacing cell, kept with probability = mask value)")
@@ -5454,6 +5498,19 @@ impl StudioApp {
                 ui.label(RichText::new(format!("{} instances", thousands(n as u64))).size(12.0).color(color::FG2));
             }
         });
+        let mimea = self.has_plugin("mimea");
+        ui.horizontal_wrapped(|ui| {
+            if !mimea {
+                return; // the Mimea plugin is not in this build
+            }
+            look::input(ui, &mut self.mimea_species, 150.0, "oak, grass, giant_kelp", "Mimea species").on_hover_text("Mimea presets to plant from this mask: names (found under MIMEA_PRESETS) or .species paths, comma-separated. Each point grows one its habitat admits; sea plants need a published `depth` layer (and use `exposure` / `current` when published)");
+            plant = look::button(ui, None, "Plant with Mimea", false, ready && !self.mimea_species.trim().is_empty())
+                .on_hover_text("Write exports/<mask>_mimea.json (mimea-instances: each plant's species, local wind and water flow), its weather and, with the mimea binary (MIMEA_BIN or PATH), the plants' assets")
+                .clicked();
+        });
+        if plant && let Some(params) = self.mimea_request() {
+            self.invoke(Tag::Export, "terrain.mimea", params);
+        }
         if place {
             self.place_scatter();
         }
@@ -6288,7 +6345,82 @@ impl StudioApp {
         ui.add_space(12.0);
         self.tasks_card(ui);
         ui.add_space(12.0);
+        self.plugins_card(ui);
+        ui.add_space(12.0);
         self.diagnostics_card(ui);
+    }
+
+    /// Whether the plugin `id` is in this build (its controls show only then).
+    fn has_plugin(&self, id: &str) -> bool {
+        self.plugins
+            .as_ref()
+            .is_some_and(|ps| ps.iter().any(|p| p["id"] == id))
+    }
+
+    /// The left column's Plugins section: every plugin in this build (`plugins.list`), its
+    /// version, what it does, the operations it adds, its engine add-ons and its tools.
+    fn plugins_card(&mut self, ui: &mut egui::Ui) {
+        let Some(plugins) = self.plugins.clone() else {
+            return;
+        };
+        look::section(ui, "Plugins");
+        if plugins.is_empty() {
+            ui.label(
+                RichText::new("No plugins in this build")
+                    .size(12.0)
+                    .color(color::FG2),
+            );
+        }
+        for p in &plugins {
+            let name = p["name"].as_str().unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "{name} {}",
+                    p["version"].as_str().unwrap_or_default()
+                ))
+                .size(13.0)
+                .color(color::FG1),
+            )
+            .on_hover_text(p["description"].as_str().unwrap_or_default());
+            let ops: Vec<&str> = p["ops"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let engines: Vec<&str> = p["engines"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, _)| k.as_str())
+                .collect();
+            ui.label(
+                RichText::new(format!("{} · {}", ops.join(", "), engines.join(", ")))
+                    .size(12.0)
+                    .color(color::FG2),
+            );
+            let tools = p["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .zip(p["found"].as_array().into_iter().flatten());
+            for (t, found) in tools {
+                let line = match found.as_str() {
+                    Some(at) => format!("{} found: {at}", t["name"].as_str().unwrap_or_default()),
+                    None => format!(
+                        "{} not found — set {}",
+                        t["name"].as_str().unwrap_or_default(),
+                        t["env"].as_str().unwrap_or("PATH")
+                    ),
+                };
+                ui.label(RichText::new(line).size(12.0).color(if found.is_null() {
+                    color::FG2
+                } else {
+                    color::ACCENT
+                }))
+                .on_hover_text(t["why"].as_str().unwrap_or_default());
+            }
+        }
     }
 
     /// The left column below New / Open / Save, with a project open: Import, Real world, its id,

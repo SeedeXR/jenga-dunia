@@ -1,0 +1,325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TerrainMimea",
+  "description": "`terrain.mimea` params.",
+  "type": "object",
+  "properties": {
+    "mask": {
+      "description": "0..1 density mask layer: where plants may grow (unset = everywhere, density 1).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "height": {
+      "description": "Height layer: the plants' `y` and the terrain wind (null = flat, no terrain wind).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": "height"
+    },
+    "species": {
+      "description": "The species to plant; each point grows one whose habitat it lies in (weighted).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MimeaSpecies"
+      }
+    },
+    "path": {
+      "description": "The `mimea-instances` file to write (`.json`); relative paths resolve against the\nproject's `exports/`. The weather (`<stem>_weather.json`) and the plants' assets\n(`<stem>_plants/`) go beside it.",
+      "type": "string"
+    },
+    "sea": {
+      "description": "Sea layers, for sea plants: without them every point counts as land.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MimeaSea"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "presets_dir": {
+      "description": "Where bare preset names are looked up (searched recursively for `<name>.species`;\nunset: `MIMEA_PRESETS`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "curvature_m": {
+      "description": "Terrain curvature length scale, metres: about half the distance from a ridge to the\nnext valley (MicroMet's η).",
+      "type": "number",
+      "format": "float",
+      "default": 240.0
+    },
+    "formats": {
+      "description": "Asset formats Mimea writes (`glb`, `fbx`, `usda`).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "glb",
+        "fbx"
+      ]
+    },
+    "cull_m": {
+      "description": "How far away the plants are still drawn, metres (the engines' cull distance).",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "float",
+      "default": null
+    },
+    "cast_shadows": {
+      "description": "Whether the plants cast shadows (unset = the engine's default, yes).",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null
+    },
+    "engine": {
+      "description": "The engine whose terrain the plants stand on: its terrain is drawn from corner-aligned\nsamples (Unity: a 2ⁿ+1 square; Unreal: the field's size), not the mesh export's cell\ncentres. Unset = the mesh export (Blender, Maya, glTF) at `step`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EngineProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "tiles": {
+      "description": "With `engine`: the profile export's `tiles` (tiles per side; 1 = one terrain).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "default": 1
+    },
+    "shared_edges": {
+      "description": "With `engine` and `tiles` > 1: the profile export's `shared_edges`.",
+      "type": "boolean",
+      "default": false
+    },
+    "step": {
+      "description": "Without `engine`: the mesh export's `step` (`terrain.export_mesh` reports it; 1 = every\nsample), so the plants stand on the mesh the terrain was imported as.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "default": 1
+    },
+    "region_m": {
+      "description": "Only this rectangle of the world, metres from the south-west corner `[u0, v0, u1, v1]` —\na region import's (`terrain.export_mesh` `region_m`).",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "format": "double"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "default": null
+    },
+    "spacing_m": {
+      "description": "Target spacing between points in metres (grid cell size); must be ≥ one sample spacing.",
+      "type": "number",
+      "format": "float"
+    },
+    "jitter": {
+      "description": "Random offset inside the cell, 0 (regular grid) .. 1 (anywhere in the cell).",
+      "type": "number",
+      "format": "float",
+      "default": 1.0
+    },
+    "seed": {
+      "description": "Seed for the jitter and the density test.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "default": 0
+    },
+    "time": {
+      "description": "Timeline position 0..1: the population grows over the timeline — every instance has a\nbirth time spread across it and matures over the following half; unborn instances are\nnot placed, young ones carry `age` < 1 (writers scale by it). Omit for the full-grown population.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "float",
+      "default": null
+    },
+    "slope_deg": {
+      "description": "Only where the ground's slope lies in `[from, to]` degrees (needs the height layer): trees\noff cliffs, boulders on them.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "format": "float"
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "default": null
+    },
+    "align": {
+      "description": "0..1: tilt each instance towards the ground's normal (0 = upright trees, 1 = rocks lying on\nthe slope; needs the height layer).",
+      "type": "number",
+      "format": "float",
+      "default": 0.0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "species",
+    "path",
+    "spacing_m"
+  ],
+  "$defs": {
+    "MimeaSpecies": {
+      "description": "One species for `terrain.mimea`.",
+      "type": "object",
+      "properties": {
+        "preset": {
+          "description": "A Mimea preset: a `.species` path (relative: the project's `assets/`, then\n`presets_dir`) or a bare name found under `presets_dir`.",
+          "type": "string"
+        },
+        "weight": {
+          "description": "Share where several species can grow (> 0).",
+          "type": "number",
+          "format": "float",
+          "default": 1.0
+        },
+        "variants": {
+          "description": "Seed variants to generate, 1..=16.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 3
+        },
+        "habitat": {
+          "description": "Where it grows; unset = what `mimea info` reports (land when it reports nothing).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Habitat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "preset"
+      ]
+    },
+    "Habitat": {
+      "description": "Where a species grows (`mimea info` → `habitat`).",
+      "type": "object",
+      "properties": {
+        "medium": {
+          "description": "`air` (land plants) or `water` (sea plants).",
+          "$ref": "#/$defs/Medium",
+          "default": "air"
+        },
+        "depth_m": {
+          "description": "Depth band for sea plants, metres `[min, max]`; either end may be open (null).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "default": null
+        }
+      }
+    },
+    "Medium": {
+      "description": "The medium a plant lives in.",
+      "oneOf": [
+        {
+          "description": "On land.",
+          "type": "string",
+          "const": "air"
+        },
+        {
+          "description": "Under water.",
+          "type": "string",
+          "const": "water"
+        }
+      ]
+    },
+    "MimeaSea": {
+      "description": "Sea layers for `terrain.mimea` (the sea-level node's outputs).",
+      "type": "object",
+      "properties": {
+        "depth": {
+          "description": "Water depth layer, metres.",
+          "type": "string"
+        },
+        "exposure": {
+          "description": "Wave exposure layer (0..2); unset = 1.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "current": {
+          "description": "Current direction layer (degrees clockwise from north, toward); unset = the wind's.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fetch_km": {
+          "description": "Fetch for the waves, km; unset = a fully developed sea.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "depth"
+      ]
+    },
+    "EngineProfile": {
+      "description": "Target engine.",
+      "oneOf": [
+        {
+          "description": "Unity Terrain: RAW 16-bit little-endian, row 0 = south (no flip), Terrain Height = range.",
+          "type": "string",
+          "const": "unity"
+        },
+        {
+          "description": "Unreal Landscape: PNG16, row 0 = north, Z scale = range_m × 100 / 512, 8-bit weightmaps.",
+          "type": "string",
+          "const": "unreal"
+        }
+      ]
+    }
+  }
+}

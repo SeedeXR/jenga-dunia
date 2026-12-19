@@ -17,6 +17,7 @@ tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
 jd-core.workspace = true
+jd-plugins.workspace = true
 jd-types.workspace = true
 jd-terrain.workspace = true
 jd-ipc.workspace = true

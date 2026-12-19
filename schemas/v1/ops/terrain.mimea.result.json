@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MimeaReport",
+  "description": "`terrain.mimea` result.",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "The instances file.",
+      "type": "string"
+    },
+    "weather": {
+      "description": "The weather file.",
+      "type": "string"
+    },
+    "assets_dir": {
+      "description": "The assets directory (null when no `mimea` binary was found).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "count": {
+      "description": "Plants placed.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "dropped": {
+      "description": "Scatter points no species' habitat admitted.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "variants": {
+      "description": "Variant names, in the instances file's order.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "bytes": {
+      "description": "Instances file size, bytes.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "mimea_ms": {
+      "description": "Time spent in `mimea` (info and generation), milliseconds.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "sea": {
+      "description": "The world weather written.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SeaWeather"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "path",
+    "weather",
+    "count",
+    "dropped",
+    "variants",
+    "bytes",
+    "mimea_ms"
+  ],
+  "$defs": {
+    "SeaWeather": {
+      "description": "World sea in Mimea's frame.",
+      "type": "object",
+      "properties": {
+        "wave_height_m": {
+          "description": "Significant wave height, m.",
+          "type": "number",
+          "format": "float"
+        },
+        "period_s": {
+          "description": "Peak period, s.",
+          "type": "number",
+          "format": "float"
+        },
+        "depth_m": {
+          "description": "Reference bed depth the `water` factors are relative to, m (the plants' median depth).",
+          "type": "number",
+          "format": "float"
+        },
+        "current_mps": {
+          "description": "Wind-drift current, m/s (3 % of the wind [E]).",
+          "type": "number",
+          "format": "float"
+        },
+        "current_toward_deg": {
+          "description": "Direction the current flows toward, degrees from +x toward +z.",
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "required": [
+        "wave_height_m",
+        "period_s",
+        "depth_m",
+        "current_mps",
+        "current_toward_deg"
+      ]
+    }
+  }
+}

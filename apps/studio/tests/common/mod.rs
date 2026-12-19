@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use jd_core::{Context, Registry, Request};
+use jd_core::{Context, Request};
 use jd_ipc::Server;
 use jd_studio::{Options, StudioApp};
 use serde_json::json;
 
 /// An engine with a small project and a generated `height` layer.
 pub fn engine(dir: &std::path::Path) -> Arc<Server> {
-    let server = Server::bind(Registry::with_builtins(), Context::default()).expect("bind");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
     let world = json!({ "resolution_px": [256, 256], "extent_m": [2048.0, 2048.0], "tile_size": 256, "halo": 0, "origin": [0.0, 0.0], "seed": 7 });
     for (op, params) in [
         (

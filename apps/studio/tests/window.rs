@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use jd_core::{Context, Registry, Request};
+use jd_core::{Context, Request};
 use jd_ipc::{Client, ClientConfig, Server};
 use jd_studio::{Options, StudioApp};
 use serde_json::{Value, json};
@@ -95,7 +95,7 @@ fn the_window_shows_the_project_renders_its_terrain_and_orbits() {
 
 #[test]
 fn tasks_and_diagnostics_work_before_a_project_is_open() {
-    let server = Server::bind(Registry::with_builtins(), Context::default()).expect("bind");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
     let mut h = window(Arc::new(server));
     h.run();
     // The desktop's Tasks and Diagnostics sit outside its project block; the project's own
@@ -1440,6 +1440,83 @@ fn the_scatter_section_places_saves_and_exports_instances() {
             >= 2
     });
     assert!(dir.path().join("Kit.jdproj/exports/height.glb").exists());
+}
+
+/// The scatter section's Mimea row: species typed in, Plant with Mimea writes the instances and
+/// the weather from the mask (no `mimea` binary here: the assets are skipped with a warning).
+#[test]
+fn the_scatter_section_plants_with_mimea() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = engine(dir.path());
+    let mut h = window(server);
+    settle(&mut h, |a| a.viewport.info().is_some());
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::ComboBox, "Mask")
+        .scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::ComboBox, "Mask")
+        .click();
+    h.run();
+    h.get_by_label("height").click();
+    h.run();
+    // The row is the Mimea plugin's: it shows once `plugins.list` has reported the plugin.
+    for _ in 0..200 {
+        if h.query_by_label("Plant with Mimea").is_some() {
+            break;
+        }
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.get_by_label("Plant with Mimea").scroll_to_me();
+    h.run();
+    fill(&mut h, "Mimea species", "oak, grass");
+    h.get_by_label("Plant with Mimea").click();
+    h.run_steps(1);
+    settle(&mut h, |a| {
+        a.log_lines().any(|l| l.text.starts_with("terrain.mimea: "))
+    });
+    assert!(
+        h.state()
+            .log_lines()
+            .any(|l| l.text.starts_with("terrain.mimea: ok")),
+        "{:?}",
+        h.state()
+            .log_lines()
+            .map(|l| l.text.clone())
+            .collect::<Vec<_>>()
+    );
+    let inst: Value = serde_json::from_slice(
+        &std::fs::read(dir.path().join("Kit.jdproj/exports/height_mimea.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(inst["format"], "mimea-instances");
+    assert!(inst["variants"].as_array().unwrap().len() == 6);
+    assert!(!inst["instances"].as_array().unwrap().is_empty());
+    assert!(
+        dir.path()
+            .join("Kit.jdproj/exports/height_mimea_weather.json")
+            .exists()
+    );
+}
+
+/// The Plugins section lists every plugin in this build from `plugins.list`: the Mimea plugin with
+/// its version, its operation and its engine add-ons.
+#[test]
+fn the_plugins_section_lists_the_plugins_in_this_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = engine(dir.path());
+    let mut h = window(server);
+    settle(&mut h, |a| a.viewport.info().is_some());
+    for _ in 0..200 {
+        if h.query_by_label_contains("Mimea vegetation").is_some() {
+            break;
+        }
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.get_by_label("Plugins").scroll_to_me();
+    h.run();
+    h.get_by_label_contains("Mimea vegetation 0.1.0");
+    h.get_by_label_contains("terrain.mimea · blender, maya, unity, unreal");
 }
 
 fn thousands(n: usize) -> String {
@@ -2826,7 +2903,7 @@ fn a_middle_drag_pans_the_view_and_fit_brings_it_home() {
 #[test]
 fn a_terrain_far_above_sea_level_stays_in_view() {
     let dir = tempfile::tempdir().unwrap();
-    let server = Server::bind(Registry::with_builtins(), Context::default()).expect("bind");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
     let world = json!({ "resolution_px": [256, 256], "extent_m": [2048.0, 2048.0], "tile_size": 256, "halo": 0, "origin": [0.0, 0.0], "seed": 7 });
     for (op, params) in [
         (
@@ -2860,7 +2937,7 @@ fn a_terrain_far_above_sea_level_stays_in_view() {
 #[test]
 fn a_live_edit_on_a_large_world_shows_the_preview_it_evaluated() {
     let dir = tempfile::tempdir().unwrap();
-    let server = Server::bind(Registry::with_builtins(), Context::default()).expect("bind");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
     let world = json!({ "resolution_px": [1024, 1024], "extent_m": [2048.0, 2048.0], "tile_size": 512, "halo": 0, "origin": [0.0, 0.0], "seed": 7 });
     for (op, params) in [
         (
@@ -3275,7 +3352,7 @@ fn the_grid_tool_selects_cells_and_levels_raises_and_transforms_them() {
 fn capture_for_docs() {
     let out = std::env::var("JD_STUDIO_CAPTURE").expect("JD_STUDIO_CAPTURE=<path.png>");
     let dir = tempfile::tempdir().unwrap();
-    let server = Server::bind(Registry::with_builtins(), Context::default()).expect("bind");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
     // The desktop's New: world 4096 m, 1024 px, tile 512, halo 4, seed 42; then Generate.
     let world = json!({ "resolution_px": [1024, 1024], "extent_m": [4096.0, 4096.0], "tile_size": 512, "halo": 4, "origin": [0, 0], "seed": 42 });
     for (op, params) in [
@@ -3371,7 +3448,7 @@ fn capture_for_docs() {
 fn capture_sea() {
     let out = std::env::var("JD_STUDIO_CAPTURE").expect("JD_STUDIO_CAPTURE=<path.png>");
     let dir = tempfile::tempdir().unwrap();
-    let server = Server::bind(Registry::with_builtins(), Context::default()).expect("bind");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
     let ok = |op: &str, params: serde_json::Value| {
         let r = server.invoke(Request::new(op, params));
         assert!(r.error.is_none(), "{op}: {:?}", r.error);

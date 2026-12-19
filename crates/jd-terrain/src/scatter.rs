@@ -73,19 +73,20 @@ impl ScatterPoint {
 }
 
 /// splitmix64 — small, fast, deterministic.
-fn mix(mut x: u64) -> u64 {
+pub fn mix(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = x;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
-fn unit(h: u64) -> f32 {
+/// A hash as a 0..1 value (its top 24 bits).
+pub fn unit(h: u64) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
 /// Bilinear sample of a field at world metres (`u` east, `v` north; row 0 = south), clamped.
-fn sample(f: &Heightfield, extent_m: [f64; 2], u: f32, v: f32) -> f32 {
+pub fn sample(f: &Heightfield, extent_m: [f64; 2], u: f32, v: f32) -> f32 {
     let (w, h) = (f.width() as f32, f.height() as f32);
     let x = (u as f64 / extent_m[0] * w as f64) as f32 - 0.5;
     let y = (v as f64 / extent_m[1] * h as f64) as f32 - 0.5;

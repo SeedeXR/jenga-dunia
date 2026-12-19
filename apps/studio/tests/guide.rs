@@ -12,7 +12,7 @@ use std::sync::Arc;
 use eframe::egui::{Rect, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{Queryable, by};
-use jd_core::{Context, Registry, Request};
+use jd_core::{Context, Request};
 use jd_ipc::Server;
 use jd_studio::{Options, StudioApp};
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ fn world(dir: &std::path::Path) -> Arc<Server> {
 
 /// A generated world of `extent` metres at `res`² (the slow simulations run on smaller grids).
 fn world_of(dir: &std::path::Path, extent: f64, res: u32) -> Arc<Server> {
-    let server = Server::bind(Registry::with_builtins(), Context::default()).expect("bind");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
     let world = json!({ "resolution_px": [res, res], "extent_m": [extent, extent], "tile_size": 512, "halo": 4, "origin": [0, 0], "seed": 42 });
     for (op, params) in [
         (
@@ -140,8 +140,7 @@ fn slider(h: &mut Harness<'static, StudioApp>, label: &str, key: eframe::egui::K
 #[ignore = "writes the user guide's figures (JD_GUIDE_OUT)"]
 fn guide_basics() {
     // Empty: no project yet.
-    let empty =
-        Arc::new(Server::bind(Registry::with_builtins(), Context::default()).expect("bind"));
+    let empty = Arc::new(Server::bind(jd_plugins::registry(), Context::default()).expect("bind"));
     let mut h = studio(empty);
     h.run_steps(8);
     shot(&mut h, "desktop-empty", &[]);
@@ -1018,8 +1017,7 @@ fn filmed(server: Arc<Server>) -> Harness<'static, StudioApp> {
 #[test]
 #[ignore = "records the user guide's videos (JD_GUIDE_OUT)"]
 fn film_first_terrain() {
-    let empty =
-        Arc::new(Server::bind(Registry::with_builtins(), Context::default()).expect("bind"));
+    let empty = Arc::new(Server::bind(jd_plugins::registry(), Context::default()).expect("bind"));
     let dir = tempfile::Builder::new()
         .prefix("jd")
         .tempdir_in("/tmp")

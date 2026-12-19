@@ -1,0 +1,25 @@
+[package]
+name = "jd-plugins"
+description = "Jenga Dunia plugins: every plugin in plugins/ compiled into this build (one Cargo feature each), registered beside the core's operations, listed by plugins.list."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jd-core.workspace = true
+jd-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+jd-plugin-mimea = { path = "../../plugins/mimea", optional = true }
+
+[features]
+default = ["mimea"]
+# One feature per plugin in plugins/: `--no-default-features --features <ids>` builds a jd without the others.
+mimea = ["dep:jd-plugin-mimea"]
+
+[lints]
+workspace = true

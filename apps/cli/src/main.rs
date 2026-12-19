@@ -253,7 +253,7 @@ fn main() -> ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::new(&cli.log))
         .with_writer(std::io::stderr)
         .init();
-    let registry = Registry::with_builtins();
+    let registry = jd_plugins::registry();
     let ctx = Context::default();
     let json = cli.json;
 

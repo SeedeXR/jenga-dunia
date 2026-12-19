@@ -52,3 +52,12 @@ fn smoke_check(i: usize, step: &serde_json::Value, env: &serde_json::Value, proj
         saved.push((name.clone(), v.to_owned()));
     }
 }
+
+/// PATH without any folder holding a `mimea` binary: the scenario's `terrain.mimea` step plants
+/// without one (W_MIMEA_MISSING) on every machine, a developer's Mimea install included — callers
+/// also clear MIMEA_BIN and MIMEA_PRESETS.
+fn smoke_path() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let keep: Vec<_> = std::env::split_paths(&path).filter(|d| !d.join("mimea").is_file() && !d.join("mimea.exe").is_file()).collect();
+    std::env::join_paths(keep).unwrap_or(path)
+}
