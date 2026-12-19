@@ -417,7 +417,8 @@ pub fn register_with(r: &mut Registry, mimea: MimeaBin) {
     );
 }
 
-#[cfg(test)]
+// Unix only: the end-to-end test's stand-in `mimea` is a shell script.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use jd_core::{Context, Request};
@@ -432,7 +433,6 @@ mod tests {
     /// `terrain.mimea` end to end: without a binary (instances + weather, W_MIMEA_MISSING) and
     /// with a stand-in `mimea` that answers `info` and writes the variants the way the real one
     /// does — the habitat from `info` decides land vs sea, every variant is generated once.
-    #[cfg(unix)]
     #[test]
     fn mimea_plants_land_and_sea_and_runs_the_binary() {
         use std::os::unix::fs::PermissionsExt;
