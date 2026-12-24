@@ -13,6 +13,7 @@ use std::time::Instant;
 use eframe::egui::{self, Align, Layout, Margin, RichText, ScrollArea, Stroke, vec2};
 use jd_core::{Request, Response, Status};
 use jd_ipc::Server;
+use jd_terrain::fx::{Effects, EmitterKind};
 use serde_json::{Value, json};
 
 use crate::editor::{self, Editor};
@@ -119,6 +120,11 @@ enum Msg {
     Lakes(String, Result<Water, String>),
     /// The waterfalls of the graph's waterfalls nodes (`hydrology.waterfalls`), for that layer.
     Falls(String, Result<Vec<crate::viewport::FallSheet>, String>),
+    /// Where the look's effects happen (`effects.plan`, the request's number), and its warnings.
+    Effects(
+        u64,
+        Box<Result<(crate::viewport::FxPlan, Vec<String>), String>>,
+    ),
     /// The wind sea for a wind (`ocean.waves`).
     Waves([Option<f64>; 3], Box<Response>),
     /// An HDRI's preview (`sky.load_hdri`).
@@ -244,6 +250,16 @@ pub struct StudioApp {
     rain: f64,
     pbr: bool,
     look_due: Option<Instant>,
+    /// A profile export waiting for the look to be saved.
+    export_waiting: Option<Value>,
+    /// The look's effects, the group of them the Effects card shows, and when to plan them again
+    /// (`effects.plan`, at the shown preview's lod).
+    effects: Effects,
+    effects_group: &'static str,
+    plan_due: Option<Instant>,
+    plan_gen: u64,
+    /// A look write is on its way: until it answers, `project.info` may still carry the old look.
+    look_writing: bool,
     sky_due: Option<Instant>,
     /// The preview LOD bias the Live target drives (the desktop's `previewLodBias`).
     lod_bias: u32,
@@ -916,6 +932,12 @@ impl StudioApp {
             rain: 0.0,
             pbr: true,
             look_due: None,
+            export_waiting: None,
+            effects: Effects::default(),
+            effects_group: "light",
+            plan_due: None,
+            plan_gen: 0,
+            look_writing: false,
             sky_due: None,
             lod_bias: 0,
             sky_img: None,
@@ -1379,6 +1401,42 @@ impl StudioApp {
                         Err(e) => self.log(format!("hydrology.waterfalls: {e}"), Level::Error),
                     }
                 }
+                Msg::Effects(generation, plan) => {
+                    self.reads = self.reads.saturating_sub(1);
+                    if generation != self.plan_gen {
+                        continue;
+                    }
+                    match *plan {
+                        Ok((plan, warnings)) => {
+                            let mut placed: Vec<(EmitterKind, usize)> = Vec::new();
+                            for e in &plan.emitters {
+                                match placed.last_mut() {
+                                    Some((k, n)) if *k == e.kind => *n += 1,
+                                    _ => placed.push((e.kind, 1)),
+                                }
+                            }
+                            let placed: Vec<String> = placed
+                                .iter()
+                                .map(|(k, n)| format!("{n} {}", format!("{k:?}").to_lowercase()))
+                                .collect();
+                            if !placed.is_empty() {
+                                self.log(
+                                    format!("effects.plan: ok ({})", placed.join(", ")),
+                                    Level::Info,
+                                );
+                            }
+                            self.viewport.set_fx_plan(plan);
+                            for w in warnings {
+                                self.log(format!("effects.plan: {w}"), Level::Warn);
+                            }
+                        }
+                        Err(e) => {
+                            // Not the last plan on whatever ground is shown now.
+                            self.viewport.set_fx_plan(Default::default());
+                            self.log(format!("effects.plan: {e}"), Level::Error);
+                        }
+                    }
+                }
                 Msg::Lakes(layer, lakes) => {
                     self.reads = self.reads.saturating_sub(1);
                     if self.layer.as_deref() != Some(layer.as_str()) {
@@ -1468,12 +1526,14 @@ impl StudioApp {
                     return self.refresh_done();
                 }
                 let info = r.result.unwrap_or_default();
+                self.read_effects(&info);
                 if self.look_due.is_none() {
                     self.sun = SunLook::of(&info["look"]["sun"]);
                     self.materials = info["look"]["materials"]
                         .as_array()
                         .cloned()
                         .unwrap_or_default();
+
                     let scatter = ScatterLook::of(&info["look"]["scatter"]);
                     if scatter != self.scatter {
                         self.scatter = scatter;
@@ -1499,6 +1559,9 @@ impl StudioApp {
             }
             Tag::InfoOnly => {
                 if !failed {
+                    if let Some(info) = &r.result {
+                        self.read_effects(info);
+                    }
                     self.project = r.result;
                 }
             }
@@ -1576,8 +1639,12 @@ impl StudioApp {
                 );
             }
             Tag::Look => {
+                self.look_writing = false;
                 self.log_response(&r);
                 self.invoke(Tag::InfoOnly, "project.info", json!({}));
+                if let Some(params) = self.export_waiting.take() {
+                    self.invoke(Tag::Export, "terrain.export_profile", params);
+                }
             }
             Tag::Export => self.log_response(&r),
             Tag::Diag => {
@@ -1669,6 +1736,7 @@ impl StudioApp {
                         self.fetch_horizon();
                         self.fetch_lakes(lod);
                         self.fetch_falls(lod);
+                        self.plan_due = Some(Instant::now());
                         self.fetch_color(lod);
                         self.fetch_caves(lod);
                         self.preview = Some((
@@ -1872,7 +1940,10 @@ impl StudioApp {
         if self.nodes_of("jd.hydrology.waterfalls@").is_empty() {
             return self.viewport.set_falls(Vec::new());
         }
-        let request = Self::request("hydrology.waterfalls", json!({ "lod": lod }));
+        let request = Self::request(
+            "hydrology.waterfalls",
+            json!({ "lod": graph_lod(&layer, lod) }),
+        );
         let (server, tx, ctx) = (self.server.clone(), self.tx.clone(), self.ctx.clone());
         self.reads += 1;
         std::thread::spawn(move || {
@@ -1899,6 +1970,240 @@ impl StudioApp {
             let _ = tx.send(Msg::Falls(layer, falls));
             ctx.request_repaint();
         });
+    }
+
+    /// Plan the look's effects on the shown world (`effects.plan`); without any that stand
+    /// somewhere in it, clear the last plan.
+    fn fetch_effects(&mut self) {
+        let (Some(layer), Some((lod, ..))) = (self.layer.clone(), self.preview) else {
+            return;
+        };
+        // Replies to earlier settings are dropped, this one's clearing included.
+        self.plan_gen += 1;
+        if !self.effects.placed() {
+            return self.viewport.set_fx_plan(Default::default());
+        }
+        let (base, _) = split_lod(&layer);
+        let request = Self::request(
+            "effects.plan",
+            json!({ "effects": self.effects, "layer": base, "lod": graph_lod(&layer, lod) }),
+        );
+        let (server, tx, ctx, generation) = (
+            self.server.clone(),
+            self.tx.clone(),
+            self.ctx.clone(),
+            self.plan_gen,
+        );
+        self.reads += 1;
+        std::thread::spawn(move || {
+            let r = server.invoke(request);
+            let plan = match (r.result, r.error) {
+                (_, Some(e)) => Err(format!("{} {}", e.code.as_str(), e.message)),
+                (v, None) => decode_plan(v.unwrap_or_default())
+                    .map(|p| (p, r.warnings.into_iter().map(|w| w.message).collect())),
+            };
+            let _ = tx.send(Msg::Effects(generation, Box::new(plan)));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The Effects card: a preset, then one group's properties at a time, every one of the core's
+    /// table (`Effects::fields`). Exposure, bloom and vignette stay on the Sun card.
+    fn effects_card(&mut self, ui: &mut egui::Ui) {
+        use crate::widgets::Range;
+        look::section(ui, "Effects");
+        let before = self.effects.clone();
+        let select = |ui: &mut egui::Ui,
+                      name: &str,
+                      shown: &str,
+                      options: &[(&'static str, String, &str)]|
+         -> Option<&'static str> {
+            let mut picked = None;
+            look::field(ui, name, |ui| {
+                egui::ComboBox::from_id_salt(("effects", name))
+                    .width(112.0)
+                    .selected_text(RichText::new(shown).size(12.0))
+                    .show_ui(ui, |ui| {
+                        for (key, label, tip) in options {
+                            let r = ui.selectable_label(label == shown, label);
+                            let r = if tip.is_empty() {
+                                r
+                            } else {
+                                r.on_hover_text(*tip)
+                            };
+                            if r.clicked() {
+                                picked = Some(*key);
+                            }
+                        }
+                    })
+                    .response
+                    .widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, name)
+                    });
+            });
+            picked
+        };
+        let title = |k: &str| {
+            let k = k.replace('_', " ");
+            k[..1].to_uppercase() + &k[1..]
+        };
+        let presets: Vec<_> = jd_terrain::fx::PRESETS
+            .iter()
+            .map(|(k, help, _)| (*k, title(k), *help))
+            .collect();
+        // A preset keeps the world's own colours and sand layer.
+        let of = |k: &str| {
+            let fx = Effects::preset(k)?;
+            Some(Effects {
+                tints: before.tints.clone(),
+                sand_layer: before.sand_layer.clone(),
+                ..fx
+            })
+        };
+        let shown = presets
+            .iter()
+            .find(|(k, ..)| of(k).as_ref() == Some(&before))
+            .map_or("Custom", |p| p.1.as_str());
+        if let Some(fx) = select(ui, "Look", shown, &presets).and_then(of) {
+            self.effects = fx;
+        }
+        let groups: Vec<_> = ["light", "surface", "water", "lava", "dust", "smoke"]
+            .map(|k| (k, title(k), ""))
+            .into();
+        if let Some(g) = select(ui, "Show", &title(self.effects_group), &groups) {
+            self.effects_group = g;
+        }
+        for f in Effects::fields().filter(|f| {
+            f.group == self.effects_group && !["exposure", "bloom", "vignette"].contains(&f.key)
+        }) {
+            let Some(slot) = self.effects.slot(f.group, f.key) else {
+                continue;
+            };
+            let unit = match f.unit {
+                "" => String::new(),
+                "°" => "°".into(),
+                u => format!(" {u}"),
+            };
+            let label = format!("{} {}{unit}", f.label, number(&json!(*slot)));
+            // Properties spanning decades slide by ratio, to three figures; the rest by steps.
+            let decades = f.min > 0.0 && f.max / f.min >= 100.0;
+            look::field(ui, &label, |ui| {
+                let changed = if decades {
+                    let mut v = slot.log10();
+                    let r = Range::new(&mut v, f.min.log10()..=f.max.log10(), &label)
+                        .reset(f.default.log10());
+                    let r = ui.add(r).on_hover_text(f.help);
+                    if r.changed() {
+                        let size = 10f64.powf(2.0 - v.floor());
+                        let v = (10f64.powf(v) * size).round() / size;
+                        let v = if f.step >= 1.0 { v.round() } else { v };
+                        *slot = v.clamp(f.min, f.max);
+                    }
+                    r.changed()
+                } else {
+                    let r = Range::new(slot, f.min..=f.max, &label)
+                        .step(f.step)
+                        .reset(f.default);
+                    ui.add(r).on_hover_text(f.help).changed()
+                };
+                if changed {
+                    // Steps of 0.05 add up to 0.15000000000000002.
+                    *slot = (*slot * 1e4).round() / 1e4;
+                }
+            });
+        }
+        let t = &mut self.effects.tints;
+        let tints: &mut [(&str, &mut [f64; 3], &str)] = match self.effects_group {
+            "surface" => &mut [(
+                "Subsurface colour",
+                &mut t.subsurface,
+                "Colour of the light that has passed through the ground",
+            )],
+            "dust" => &mut [
+                ("Sand colour", &mut t.sand, "Blowing sand"),
+                (
+                    "Dust colour",
+                    &mut t.dust,
+                    "Blowing and settled dust, and the storm's air",
+                ),
+            ],
+            _ => &mut [],
+        };
+        for (label, tint, tip) in tints {
+            look::field(ui, label, |ui| {
+                let mut c = tint.map(|v| v as f32);
+                if egui::color_picker::color_edit_button_rgb(ui, &mut c)
+                    .on_hover_text(*tip)
+                    .changed()
+                {
+                    **tint = c.map(|v| (f64::from(v) * 1e3).round() / 1e3);
+                }
+            });
+        }
+        if self.effects_group == "dust" {
+            // By their own names: a live preview's `sand#lod2` is `sand`.
+            let mut layers: Vec<String> = self
+                .layers
+                .iter()
+                .map(|l| split_lod(l).0.to_owned())
+                .collect();
+            layers.dedup();
+            let sand = &mut self.effects.sand_layer;
+            look::field(ui, "Sand layer", |ui| {
+                egui::ComboBox::from_id_salt("effects-sand")
+                    .width(112.0)
+                    .selected_text(
+                        RichText::new(sand.as_deref().unwrap_or("dry ground")).size(12.0),
+                    )
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(sand, None, "dry ground");
+                        for l in &layers {
+                            ui.selectable_value(sand, Some(l.clone()), l);
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "A 0..1 layer saying where loose sand lies; dry ground: everywhere dry and gentle",
+                    )
+                    .widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::accesskit::Role::ComboBox,
+                            true,
+                            "Sand layer",
+                        )
+                    });
+            });
+        }
+        if self.effects != before {
+            self.effects_edited();
+        }
+    }
+
+    /// The project's effects, whoever set them (the CLI, an agent), unless an edit made here is
+    /// still to be saved.
+    fn read_effects(&mut self, info: &Value) {
+        if self.look_due.is_some() || self.look_writing {
+            return;
+        }
+        let effects: Effects =
+            serde_json::from_value(info["look"]["effects"].clone()).unwrap_or_default();
+        if effects != self.effects {
+            self.effects = effects;
+            self.viewport.set_effects(self.effects.clone());
+            self.plan_due = Some(Instant::now());
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// The viewport follows at once; the look is saved and the effects planned again 400 ms after
+    /// the edit settles.
+    fn effects_edited(&mut self) {
+        self.viewport.set_effects(self.effects.clone());
+        let due = Some(Instant::now() + std::time::Duration::from_millis(400));
+        if self.project.is_some() {
+            self.look_due = due;
+        }
+        self.plan_due = due;
     }
 
     /// The right column's Actions and Simulation layers sections (the desktop's, in its order):
@@ -2764,7 +3069,19 @@ impl StudioApp {
                 {
                     params["water"] = json!(true);
                 }
-                self.invoke(Tag::Export, "terrain.export_profile", params);
+                // And the look's effects, for the engines' effects importers.
+                if self.effects != Effects::default() {
+                    params["effects"] = json!(true);
+                }
+                // The engine reads the effects from the saved look: save an edit still pending first.
+                if self.look_due.take().is_some() {
+                    self.write_look();
+                }
+                if self.look_writing {
+                    self.export_waiting = Some(params);
+                } else {
+                    self.invoke(Tag::Export, "terrain.export_profile", params);
+                }
             }
             Some("mesh") => {
                 let mut params =
@@ -4944,6 +5261,11 @@ impl StudioApp {
                                 Ok(crate::viewport::Detail {
                                     albedo: png("albedo_png_base64")?,
                                     normal: png("normal_png_base64")?,
+                                    height: d["height_png_base64"]
+                                        .as_str()
+                                        .filter(|h| !h.is_empty())
+                                        .map(crate::viewport::Image::from_png_base64)
+                                        .transpose()?,
                                     tile_m: d["tile_m"].as_f64().unwrap_or(0.0) as f32,
                                     tiling: {
                                         let t = &d["tiling"];
@@ -5013,7 +5335,9 @@ impl StudioApp {
             "materials": self.materials,
             "scatter": scatter,
             "sun": { "azimuth_deg": az, "elevation_deg": el, "turbidity": turbidity, "clouds": clouds, "fog": fog },
+            "effects": self.effects,
         });
+        self.look_writing = true;
         self.invoke(Tag::Look, "project.set_look", params);
     }
 
@@ -5038,6 +5362,10 @@ impl StudioApp {
             self.look_due = None;
             self.write_look();
         }
+        if self.plan_due.is_some_and(|t| now >= t) {
+            self.plan_due = None;
+            self.fetch_effects();
+        }
         if self.sky_due.is_some_and(|t| now >= t) {
             self.sky_due = None;
             self.fetch_sky(self.sun);
@@ -5046,7 +5374,11 @@ impl StudioApp {
         if let Some(p) = crate::documents::take().pop() {
             self.open_project(p.display().to_string());
         }
-        if let Some(next) = [self.look_due, self.sky_due].into_iter().flatten().min() {
+        if let Some(next) = [self.look_due, self.sky_due, self.plan_due]
+            .into_iter()
+            .flatten()
+            .min()
+        {
             ctx.request_repaint_after(next.saturating_duration_since(now));
         }
     }
@@ -5132,10 +5464,9 @@ impl StudioApp {
             }
             look::input(ui, &mut self.hdri_path, 96.0, "", "HDRI");
         });
-        // Post: viewport-only, never saved (the desktop keeps it in the session too).
-        let post = self.viewport.post();
-        let [mut exposure, mut bloom, mut vignette] =
-            [post.exposure, post.bloom, post.vignette].map(f64::from);
+        // Saved with the look's effects.
+        let l = &self.effects.light;
+        let [mut exposure, mut bloom, mut vignette] = [l.exposure, l.bloom, l.vignette];
         let mut post_edited = false;
         for (label, v, range, reset, tip) in [
             (
@@ -5170,12 +5501,10 @@ impl StudioApp {
             });
         }
         if post_edited {
-            let r2 = |v: f64| ((v * 100.0).round() / 100.0) as f32;
-            self.viewport.set_post(crate::post::Post {
-                exposure: r2(exposure),
-                bloom: r2(bloom),
-                vignette: r2(vignette),
-            });
+            let r2 = |v: f64| (v * 100.0).round() / 100.0;
+            let l = &mut self.effects.light;
+            (l.exposure, l.bloom, l.vignette) = (r2(exposure), r2(bloom), r2(vignette));
+            self.effects_edited();
         }
         self.camera_row(ui, frame);
         slider(
@@ -5707,6 +6036,10 @@ impl StudioApp {
         if let Some(c) = Camera::along(&self.fly_keys, t) {
             self.viewport.set_camera(c);
         }
+        // Recorded frames are 1/24 s apart in the world, however long each takes to write.
+        if let Some(Fly::Record { k, .. }) = &self.fly {
+            self.viewport.at_seconds = Some(*k as f32 / 24.0);
+        }
         if matches!(self.fly, Some(Fly::Play(_))) && t >= 1.0 {
             self.fly = None;
         }
@@ -5743,6 +6076,7 @@ impl StudioApp {
             });
         } else {
             self.viewport.set_camera(start);
+            self.viewport.at_seconds = None;
         }
     }
 
@@ -6973,6 +7307,25 @@ fn deeper(
     }
 }
 
+fn decode_plan(v: Value) -> Result<crate::viewport::FxPlan, String> {
+    let p: jd_core::effects::EffectsPlan =
+        serde_json::from_value(v).map_err(|e| format!("bad plan: {e}"))?;
+    let map = |b64: &str| {
+        (!b64.is_empty())
+            .then(|| crate::viewport::Image::from_png_base64(b64))
+            .transpose()
+    };
+    Ok(crate::viewport::FxPlan {
+        occlusion: map(&p.occlusion_png_base64)?,
+        dust: map(&p.dust_png_base64)?,
+        lava: map(&p.lava_png_base64)?,
+        water: map(&p.water_png_base64)?,
+        speeds: [p.water_max_speed_mps, p.lava_max_speed_mps],
+        lava_colors: p.lava_colors,
+        emitters: p.emitters,
+    })
+}
+
 fn decode_preview(v: &Value) -> Result<(jd_terrain::preview::Preview, usize), String> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
@@ -7082,6 +7435,8 @@ impl eframe::App for StudioApp {
                                 self.grid_card(ui);
                             }
                             self.sun_card(ui, frame);
+                            ui.add_space(12.0);
+                            self.effects_card(ui);
                             ui.add_space(12.0);
                             self.scatter_card(ui);
                             ui.add_space(12.0);
@@ -7223,6 +7578,19 @@ fn job_line(j: &Value) -> String {
     )
 }
 
+/// A layer's own name and the lod a live preview evaluated it at (`height#lod2` → `height`, 2).
+fn split_lod(layer: &str) -> (&str, u32) {
+    match layer.split_once("#lod") {
+        Some((base, n)) => (base, n.parse().unwrap_or(0)),
+        None => (layer, 0),
+    }
+}
+
+/// The lod that evaluates the graph at the size shown: the layer's own, and the preview's on top.
+fn graph_lod(layer: &str, preview: u32) -> u32 {
+    split_lod(layer).1 + preview
+}
+
 /// The desktop's preview fetch LOD: the shown layer at ≤ `max_px` on its longest side
 /// (Settings ▸ Preview detail), ⌈log2(longest ÷ max_px)⌉.
 fn fetch_lod(longest: u32, max_px: u32) -> u32 {
@@ -7328,6 +7696,14 @@ mod tests {
         assert_eq!((m.map(|m| m.data.len()), murk), (Some(2), Some(pools)));
         assert!(merge_water(vec![("lakes".into(), Err("x".into()))]).is_err());
         assert_eq!(merge_water(Vec::new()), Ok((None, None)));
+    }
+
+    #[test]
+    fn effects_are_planned_at_the_size_shown() {
+        assert_eq!(split_lod("height#lod3"), ("height", 3));
+        assert_eq!(split_lod("height"), ("height", 0));
+        assert_eq!(graph_lod("height#lod3", 1), 4);
+        assert_eq!(graph_lod("height", 2), 2);
     }
 
     #[test]

@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EffectsPlan",
+  "description": "`effects.plan` result.",
+  "type": "object",
+  "properties": {
+    "emitters": {
+      "description": "Mist, spray, surf, sand, dust and smoke emitters (metres from the south-west corner).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Emitter"
+      }
+    },
+    "occlusion_png_base64": {
+      "description": "8-bit grey PNG, row 0 south: 0 open sky .. 255 hidden (empty while ambient occlusion is off).",
+      "type": "string"
+    },
+    "dust_png_base64": {
+      "description": "8-bit grey PNG, row 0 south: where dust settles (empty while none does).",
+      "type": "string"
+    },
+    "lava_png_base64": {
+      "description": "The lava's flow map, row 0 south: R, G east and north velocity as 0.5 + 0.5·v / max speed,\nB heat, A lava (empty without lava, or while it neither flows nor boils).",
+      "type": "string"
+    },
+    "lava_max_speed_mps": {
+      "description": "The speed R and G are scaled by, m/s.",
+      "type": "number",
+      "format": "float"
+    },
+    "water_png_base64": {
+      "description": "The rivers' and lakes' flow map, row 0 south, encoded like the lava's with B depth (empty\nwithout water, or while `water.flow` is 0).",
+      "type": "string"
+    },
+    "water_max_speed_mps": {
+      "description": "The speed its R and G are scaled by, m/s.",
+      "type": "number",
+      "format": "float"
+    },
+    "lava_colors": {
+      "description": "The melt's colour at heat 0, 1/3, 2/3 and 1 (linear RGB, luminance 1 at 1 400 K).",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "format": "float"
+        },
+        "minItems": 3,
+        "maxItems": 3
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "storm_extinction": {
+      "description": "Haze a storm adds, per metre.",
+      "type": "number",
+      "format": "float"
+    }
+  },
+  "required": [
+    "emitters",
+    "occlusion_png_base64",
+    "dust_png_base64",
+    "lava_png_base64",
+    "lava_max_speed_mps",
+    "water_png_base64",
+    "water_max_speed_mps",
+    "lava_colors",
+    "storm_extinction"
+  ],
+  "$defs": {
+    "Emitter": {
+      "description": "A particle emitter: a box on the ground giving off soft round sprites. The same fields drive\nStudio's particles and each engine's own particle system.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "What it gives off.",
+          "$ref": "#/$defs/EmitterKind"
+        },
+        "at": {
+          "description": "The box's centre: u east, v north from the south-west corner, z height (metres).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "box_m": {
+          "description": "The box: across the heading, along it, and up (metres).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "heading_deg": {
+          "description": "Where particles head, degrees clockwise from north.",
+          "type": "number",
+          "format": "float"
+        },
+        "elevation_deg": {
+          "description": "Launch angle above the horizontal, degrees.",
+          "type": "number",
+          "format": "float"
+        },
+        "spread_deg": {
+          "description": "Half-angle of the launch cone, degrees.",
+          "type": "number",
+          "format": "float"
+        },
+        "speed_mps": {
+          "description": "Launch speed, slowest and fastest (m/s).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rate_per_s": {
+          "description": "Particles a second (averaged over the bursts).",
+          "type": "number",
+          "format": "float"
+        },
+        "burst_s": {
+          "description": "Seconds between bursts (0: steady).",
+          "type": "number",
+          "format": "float"
+        },
+        "life_s": {
+          "description": "Seconds a particle lives.",
+          "type": "number",
+          "format": "float"
+        },
+        "radius_m": {
+          "description": "Sprite radius at birth and death (metres).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "gravity": {
+          "description": "Share of gravity felt (1 a falling drop, 0 floats, below 0 rises).",
+          "type": "number",
+          "format": "float"
+        },
+        "drag_per_s": {
+          "description": "How quickly the air takes the particle to the wind's velocity (1/s).",
+          "type": "number",
+          "format": "float"
+        },
+        "wind_mps": {
+          "description": "The wind there: east and north (m/s).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "color": {
+          "description": "Colour, linear RGB.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "opacity": {
+          "description": "Opacity of one sprite at its densest.",
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "box_m",
+        "heading_deg",
+        "elevation_deg",
+        "spread_deg",
+        "speed_mps",
+        "rate_per_s",
+        "burst_s",
+        "life_s",
+        "radius_m",
+        "gravity",
+        "drag_per_s",
+        "wind_mps",
+        "color",
+        "opacity"
+      ]
+    },
+    "EmitterKind": {
+      "description": "What an [`Emitter`] gives off.",
+      "oneOf": [
+        {
+          "description": "Fine water hanging at a fall's foot.",
+          "type": "string",
+          "const": "mist"
+        },
+        {
+          "description": "Drops thrown from a fall's pool.",
+          "type": "string",
+          "const": "spray"
+        },
+        {
+          "description": "A wave bursting on rock.",
+          "type": "string",
+          "const": "surf"
+        },
+        {
+          "description": "Sand hopping along the ground.",
+          "type": "string",
+          "const": "sand"
+        },
+        {
+          "description": "Dust carried up and off.",
+          "type": "string",
+          "const": "dust"
+        },
+        {
+          "description": "A vent's column.",
+          "type": "string",
+          "const": "smoke"
+        }
+      ]
+    }
+  }
+}

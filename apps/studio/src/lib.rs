@@ -6,6 +6,7 @@ pub mod chrome;
 pub mod crash;
 pub mod documents;
 pub mod editor;
+pub mod fx;
 pub mod i18n;
 pub mod look;
 pub mod menu;

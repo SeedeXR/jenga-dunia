@@ -119,6 +119,8 @@ pub struct DetailTile {
     pub albedo: Vec<u8>,
     /// The tangent-space normal tile (OpenGL, +Y up), PNG.
     pub normal: Vec<u8>,
+    /// The relief, 8-bit grey PNG (128 = the mean surface): displacement and parallax.
+    pub height: Vec<u8>,
     /// The channel packs, when asked for (exports): encoding them costs four more PNGs per tile.
     pub packs: Option<Packs>,
     /// Tile side, pixels.
@@ -244,6 +246,7 @@ pub fn bake_detail(
     Ok(DetailTile {
         albedo: png(&alb, n)?,
         normal: png(&nrm, n)?,
+        height: encode(&height, [n, n], image::ExtendedColorType::L8)?,
         packs,
         px: n,
         tile_m: d.tile_m,
@@ -480,6 +483,7 @@ impl TextureSet {
             Some(i) => image::imageops::resize(i, n, n, fit).into_raw(),
             None => vec![or; (n * n) as usize],
         };
+        let height = grey(&self.height, 128);
         let packs = with_packs
             .then(|| {
                 pack(
@@ -487,7 +491,7 @@ impl TextureSet {
                     &Channels {
                         albedo: alb.as_raw(),
                         normal: &nrm,
-                        height: &grey(&self.height, 128),
+                        height: &height,
                         roughness: &grey(
                             &self.roughness,
                             (roughness.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -501,6 +505,7 @@ impl TextureSet {
         Ok(DetailTile {
             albedo: png(alb.as_raw(), n)?,
             normal: png(&nrm, n)?,
+            height: encode(&height, [n, n], image::ExtendedColorType::L8)?,
             packs,
             px: n,
             tile_m: self.tile_m,

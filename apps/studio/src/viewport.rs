@@ -10,8 +10,10 @@ use eframe::egui::{self, Align2, FontId, PointerButton, Rect, Sense, TextureId};
 use eframe::egui_wgpu::{RenderState, wgpu};
 use jd_terrain::preview::Preview;
 
+use crate::fx;
 use crate::post::{self, Post, PostGpu, PostTargets};
 use crate::theme::color;
+use jd_terrain::fx::{Effects, Emitter};
 
 /// What egui samples (it expects gamma-encoded `Rgba8Unorm`).
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -105,9 +107,15 @@ fn cell_to_grid(m: f32, n: u32, extent: f32) -> f32 {
 /// Each fall as the shared two-sided ribbon of falling water (`jd_terrain::fall_sheets`: the
 /// jet's free-fall arc from the lip, as the engines get it) in the viewport frame, white water
 /// at the lip thinning towards the pool, where a disk of aerated foam marks the impact.
-fn falls_mesh(falls: &[FallSheet], extent_m: [f32; 2]) -> (Vec<LakeVertex>, Vec<u32>) {
+///
+/// `running`: the sheets are drawn moving ([`running_falls`]), so only the disks are made here.
+fn falls_mesh(
+    falls: &[FallSheet],
+    extent_m: [f32; 2],
+    running: bool,
+) -> (Vec<LakeVertex>, Vec<u32>) {
     const FOAM: u32 = 16;
-    let sheets = jd_terrain::fall_sheets(falls, extent_m);
+    let sheets = jd_terrain::fall_sheets(if running { &[] } else { falls }, extent_m);
     let p = sheets.positions.as_chunks::<3>().0;
     let n = sheets.normals.as_chunks::<3>().0;
     let uv = sheets.uvs.as_chunks::<2>().0;
@@ -422,6 +430,10 @@ struct Uniforms {
     detail_macro: [f32; 4],
     detail_macro_m: [f32; 4],
     detail_cliff: [f32; 4],
+    /// World to the sun's shadow map (depth 0 nearest the sun).
+    light_vp: [[f32; 4]; 4],
+    /// The effects ([`fx::uniforms`]).
+    fx: fx::FxUniforms,
 }
 
 const SHADER: &str = r"
@@ -433,12 +445,13 @@ struct U {
     time: vec4<f32>, waves: array<vec4<f32>, 6>,
     detail_u: vec4<f32>, detail_v: vec4<f32>,
     detail_detile: vec4<f32>, detail_macro: vec4<f32>, detail_macro_m: vec4<f32>, detail_cliff: vec4<f32>,
+    light_vp: mat4x4<f32>, fx: array<vec4<f32>, 16>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var albedo_map: texture_2d<f32>;
 @group(0) @binding(3) var normal_map: texture_2d<f32>;
-@group(0) @binding(4) var rough_map: texture_2d<f32>;
+@group(0) @binding(4) var shadow_map: texture_depth_2d;
 @group(0) @binding(5) var emissive_map: texture_2d<f32>;
 @group(0) @binding(6) var sky_map: texture_2d<f32>;
 // Material detail tiles (the desktop's TSL blend): their masks packed in RGBA, each tile's albedo
@@ -454,6 +467,8 @@ struct U {
 @group(0) @binding(15) var detail_n3: texture_2d<f32>;
 @group(0) @binding(16) var multiply_map: texture_2d<f32>;
 @group(0) @binding(17) var tile_samp: sampler;
+@group(0) @binding(18) var fx_map: texture_2d_array<f32>;
+@group(0) @binding(19) var mirror_map: texture_2d<f32>;
 
 // Anti-tiling (the material rows' `tiling`). Value noise for slow variation.
 fn hash21(p: vec2<f32>) -> f32 {
@@ -534,6 +549,42 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
     o.uv = uv;
     return o;
 }
+// The terrain with its fine relief. An entry of its own: the frame's lines tie with the plain
+// terrain in depth, so `vs_main` must stay the arithmetic it is.
+@vertex
+fn vs_relief(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>, @location(3) uv: vec2<f32>) -> VsOut {
+    var o: VsOut;
+    let at = ground_at(pos, normal, uv);
+    o.clip = u.view_proj * vec4<f32>(at, 1.0);
+    o.world = at;
+    o.normal = normal;
+    o.color = color;
+    o.uv = uv;
+    return o;
+}
+// The terrain's vertex with its fine relief (the framed block's walls carry uv.x −1: left alone).
+fn ground_at(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if (u.fx[4].y <= 0.0 || uv.x < 0.0) {
+        return pos;
+    }
+    // Out along the normal, so cliffs bulge rather than slide; nothing at the world's edge, where
+    // the frame meets it.
+    let n = normalize(normal);
+    let inside = min(uv, 1.0 - uv);
+    return pos + n * relief_m(pos, n) * smoothstep(0.0, 0.01, min(inside.x, inside.y));
+}
+// The sun's view of the terrain and of the scatter instances: depth only.
+@vertex
+fn shadow_vs(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(3) uv: vec2<f32>) -> @builtin(position) vec4<f32> {
+    return u.light_vp * vec4<f32>(ground_at(pos, normal, uv), 1.0);
+}
+@vertex
+fn shadow_inst_vs(@location(0) pos: vec3<f32>, @location(4) at: vec4<f32>, @location(5) scale: f32) -> @builtin(position) vec4<f32> {
+    let c = cos(at.w);
+    let s = sin(at.w);
+    let turn = mat3x3<f32>(vec3<f32>(c, 0.0, -s), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(s, 0.0, c));
+    return u.light_vp * vec4<f32>(turn * (pos * scale) + at.xyz, 1.0);
+}
 
 // three.js's physical BRDF (MeshStandardMaterial, metalness 0): Schlick Fresnel, height-correlated
 // Smith visibility, GGX distribution, Lambert diffuse.
@@ -555,19 +606,20 @@ fn brdf_ggx(l: vec3<f32>, v: vec3<f32>, n: vec3<f32>, roughness: f32, f0: vec3<f
 }
 
 // three's PhysicalLightingModel for one surface: the sun (direct diffuse + GGX) and the
-// hemisphere light (indirect diffuse), metalness mixing F0 towards the albedo.
-fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, roughness_in: f32, metalness: f32, geo_n: vec3<f32>) -> vec3<f32> {
+// hemisphere light (indirect diffuse), metalness mixing F0 towards the albedo. `sun` and `sky` are
+// the shares of each that reach the surface (1 without shadows and occlusion).
+fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, roughness_in: f32, metalness: f32, geo_n: vec3<f32>, sun: f32, sky: f32) -> vec3<f32> {
     // three: roughness ≥ 0.0525, plus the geometry's own roughness from the normal's derivatives.
     let dxy = max(abs(dpdx(geo_n)), abs(dpdy(geo_n)));
     let roughness = min(max(roughness_in, 0.0525) + max(max(dxy.x, dxy.y), dxy.z), 1.0);
     let v = normalize(u.eye.xyz - world);
     let l = normalize(u.sun_dir.xyz);
-    let irradiance = clamp(dot(n, l), 0.0, 1.0) * u.sun_light.rgb;
+    let irradiance = clamp(dot(n, l), 0.0, 1.0) * u.sun_light.rgb * sun;
     let diffuse_color = albedo * (1.0 - metalness);
     let f0 = mix(vec3<f32>(0.04), albedo, metalness);
     var c = irradiance * RECIPROCAL_PI * diffuse_color + irradiance * brdf_ggx(l, v, n, roughness, f0);
     let hemi = mix(u.hemi_ground.rgb, u.hemi_sky.rgb, 0.5 * n.y + 0.5);
-    c += hemi * RECIPROCAL_PI * diffuse_color;
+    c += hemi * RECIPROCAL_PI * diffuse_color * sky;
     return c;
 }
 
@@ -595,6 +647,19 @@ fn inst_vs(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
 
 @fragment
 fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
+    return ground_color(i);
+}
+// The mirrored scene ends at the water's surface. An entry of its own: a `discard` in the terrain's
+// shader changes how the GPU resolves edges everywhere, reflections or not.
+@fragment
+fn fs_mirror(i: VsOut) -> @location(0) vec4<f32> {
+    let c = ground_color(i);
+    if (i.world.y < u.fx[7].x) {
+        discard;
+    }
+    return c;
+}
+fn ground_color(i: VsOut) -> vec4<f32> {
     let flat_n = normalize(i.normal);
     var albedo = i.color;
     var roughness = 0.95;
@@ -606,8 +671,10 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         roughness = i.uv.y;
     }
     if (u.flags.x > 0.5 && i.uv.x >= 0.0) {
-        albedo = textureSample(albedo_map, samp, i.uv).rgb;
-        roughness = textureSample(rough_map, samp, i.uv).g;
+        // The roughness rides in the albedo's alpha.
+        let base = textureSample(albedo_map, samp, i.uv);
+        albedo = base.rgb;
+        roughness = base.a;
         // The macro map is the terrain's own normal baked against flat ground (T east, B north,
         // N up — slope included), so it is decoded in that frame, not the tilted face's: applied
         // on the face it counted the slope twice (45° shaded as 90°, cliffs turned to face down).
@@ -618,23 +685,24 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         var nm = vec3<f32>(0.5, 0.5, 1.0);
         if (u.detail_u.x > 0.0) {
             let w = textureSample(detail_weights, samp, i.uv);
+            let tuv = parallax(i.uv, i.world, flat_n, w);
             // The tiles replace the baked colour, so they take its tint and wetness back.
             let tint = textureSample(multiply_map, samp, i.uv).rgb;
-            let r0 = i.uv * vec2<f32>(u.detail_u.x, u.detail_v.x);
+            let r0 = tuv * vec2<f32>(u.detail_u.x, u.detail_v.x);
             albedo = mix(albedo, tint * macro_var(tile_sample(detail_a0, r0, i.world, flat_n, u.detail_detile.x, u.detail_cliff.x).rgb, i.world, u.detail_macro.x, u.detail_macro_m.x), w.r);
             nm = mix(nm, tile_sample(detail_n0, r0, i.world, flat_n, u.detail_detile.x, 0.0).xyz, w.r);
             if (u.detail_u.y > 0.0) {
-                let r1 = i.uv * vec2<f32>(u.detail_u.y, u.detail_v.y);
+                let r1 = tuv * vec2<f32>(u.detail_u.y, u.detail_v.y);
                 albedo = mix(albedo, tint * macro_var(tile_sample(detail_a1, r1, i.world, flat_n, u.detail_detile.y, u.detail_cliff.y).rgb, i.world, u.detail_macro.y, u.detail_macro_m.y), w.g);
                 nm = mix(nm, tile_sample(detail_n1, r1, i.world, flat_n, u.detail_detile.y, 0.0).xyz, w.g);
             }
             if (u.detail_u.z > 0.0) {
-                let r2 = i.uv * vec2<f32>(u.detail_u.z, u.detail_v.z);
+                let r2 = tuv * vec2<f32>(u.detail_u.z, u.detail_v.z);
                 albedo = mix(albedo, tint * macro_var(tile_sample(detail_a2, r2, i.world, flat_n, u.detail_detile.z, u.detail_cliff.z).rgb, i.world, u.detail_macro.z, u.detail_macro_m.z), w.b);
                 nm = mix(nm, tile_sample(detail_n2, r2, i.world, flat_n, u.detail_detile.z, 0.0).xyz, w.b);
             }
             if (u.detail_u.w > 0.0) {
-                let r3 = i.uv * vec2<f32>(u.detail_u.w, u.detail_v.w);
+                let r3 = tuv * vec2<f32>(u.detail_u.w, u.detail_v.w);
                 albedo = mix(albedo, tint * macro_var(tile_sample(detail_a3, r3, i.world, flat_n, u.detail_detile.w, u.detail_cliff.w).rgb, i.world, u.detail_macro.w, u.detail_macro_m.w), w.a);
                 nm = mix(nm, tile_sample(detail_n3, r3, i.world, flat_n, u.detail_detile.w, 0.0).xyz, w.a);
             }
@@ -648,9 +716,85 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
             emissive = textureSample(emissive_map, samp, i.uv).rgb;
         }
     }
-    let c = shade(albedo, n, i.world, roughness, 0.0, flat_n) + emissive;
+    let ground = i.uv.x >= 0.0;
+    if (ground && u.fx[4].y > 0.0) {
+        n = normalize(n + relief_normal(i.world, flat_n) - flat_n);
+    }
+    let sun = sunlit(i.world, flat_n, i.clip.xy);
+    var sky = 1.0;
+    if (u.fx[15].z > 0.5 && ground) {
+        let here = fx_uv(i.world);
+        let field = fx_at(here, 0);
+        sky = 1.0 - u.fx[0].z * field.r;
+        // Settled dust: thickest where it lies, broken up at its edges, matt.
+        if (u.fx[14].w > 0.0) {
+            let lie = u.fx[14].w * field.g * smoothstep(0.3, 0.8, n.y);
+            let d = smoothstep(0.15, 0.65, lie + 0.35 * (fbm3(i.world * 0.35) - 0.5) * step(0.01, lie));
+            albedo = mix(albedo, u.fx[14].rgb, d);
+            roughness = mix(roughness, 1.0, d);
+        }
+        let m = melt(i.world, here);
+        if (m.on > 0.0) {
+            albedo = mix(albedo, m.albedo, m.on);
+            roughness = mix(roughness, m.roughness, m.on);
+            n = normalize(n + m.tilt * m.on);
+            emissive = mix(emissive, m.glow, m.on);
+        }
+    }
+    let c = shade(albedo, n, i.world, roughness, 0.0, flat_n, sun, sky) + subsurface(albedo, n, i.world, sun) + emissive;
     // X-ray: the see-through pipelines blend the terrain at 1 − x-ray.
-    return vec4<f32>(fogged(c, i.world), 1.0 - u.time.w);
+    return vec4<f32>(air(c, i.world, i.clip.xy), 1.0 - u.time.w);
+}
+
+// Parallax occlusion: where the eye's ray meets the detail tiles' own relief (their height rides in
+// the normal tiles' alpha), as map coordinates to read the tiles at. Fades out with distance, where
+// the relief is finer than a pixel.
+fn tile_depth(uv: vec2<f32>, w: vec4<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    var h = 0.0;
+    let s0 = vec2<f32>(u.detail_u.x, u.detail_v.x);
+    h += w.r * textureSampleGrad(detail_n0, tile_samp, uv * s0, dx * s0, dy * s0).a;
+    if (u.detail_u.y > 0.0) {
+        let s = vec2<f32>(u.detail_u.y, u.detail_v.y);
+        h += w.g * textureSampleGrad(detail_n1, tile_samp, uv * s, dx * s, dy * s).a;
+    }
+    if (u.detail_u.z > 0.0) {
+        let s = vec2<f32>(u.detail_u.z, u.detail_v.z);
+        h += w.b * textureSampleGrad(detail_n2, tile_samp, uv * s, dx * s, dy * s).a;
+    }
+    if (u.detail_u.w > 0.0) {
+        let s = vec2<f32>(u.detail_u.w, u.detail_v.w);
+        h += w.a * textureSampleGrad(detail_n3, tile_samp, uv * s, dx * s, dy * s).a;
+    }
+    let sum = w.r + w.g + w.b + w.a;
+    return 1.0 - select(1.0, h / max(sum, 1e-3), sum > 0.02);
+}
+fn parallax(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>) -> vec2<f32> {
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
+    let to = u.eye.xyz - world;
+    let deep = u.fx[4].x * (1.0 - smoothstep(250.0 * u.fx[4].x, 700.0 * u.fx[4].x + 1e-3, length(to)));
+    if (deep <= 0.0) {
+        return uv;
+    }
+    let v = normalize(to);
+    let t = normalize(vec3<f32>(1.0, 0.0, 0.0) - n * n.x);
+    let b = normalize(vec3<f32>(0.0, 0.0, -1.0) + n * n.z);
+    // How far across the ground the ray runs while sinking the relief's whole depth.
+    let run = -vec2<f32>(dot(v, t), dot(v, b)) / max(dot(v, n), 0.2) * deep / u.fx[15].xy;
+    let steps = 12.0;
+    var under = tile_depth(uv, w, dx, dy);
+    for (var k = 1.0; k <= steps; k += 1.0) {
+        let ray = k / steps;
+        let d = tile_depth(uv + run * ray, w, dx, dy);
+        if (ray >= d) {
+            // Between the last two steps: where the ray crosses the relief.
+            let a = under - (ray - 1.0 / steps);
+            let c = ray - d;
+            return uv + run * (ray - (1.0 / steps) * c / max(a + c, 1e-4));
+        }
+        under = d;
+    }
+    return uv + run;
 }
 
 // Caves and their entrance markers (three's MeshStandardMaterial, double-sided: the normal turns
@@ -684,8 +828,8 @@ fn cave_fs(i: CaveOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
         n = -n;
     }
     let lit = select(0.0, 1.0, u.time.w > 0.0);
-    let c = shade(i.color, n, i.world, i.extra.x, 0.0, n) + i.glow * max(i.extra.y, lit);
-    return vec4<f32>(fogged(c, i.world), 1.0);
+    let c = shade(i.color, n, i.world, i.extra.x, 0.0, n, 1.0, 1.0) + i.glow * max(i.extra.y, lit);
+    return vec4<f32>(air(c, i.world, i.clip.xy), 1.0);
 }
 
 // The framed block's rim: teal lines (0x3fd0c9), unlit, fogged like three's LineBasicMaterial.
@@ -706,7 +850,7 @@ fn line_vs(@location(0) pos: vec3<f32>, @location(1) color: vec4<f32>) -> LineOu
 
 @fragment
 fn line_fs(i: LineOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(fogged(i.color.rgb, i.world), i.color.a);
+    return vec4<f32>(air(i.color.rgb, i.world, i.clip.xy), i.color.a);
 }
 
 // The sea: the desktop's MeshStandardMaterial (roughness 0.2, metalness 0.05, vertex colour and
@@ -762,9 +906,103 @@ fn lake_vs(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
 
 @fragment
 fn sea_fs(i: SeaOut) -> @location(0) vec4<f32> {
-    let n = normalize(i.normal);
-    let c = shade(i.color.rgb, n, i.world, 0.2, 0.05, n);
-    return vec4<f32>(fogged(c, i.world), i.color.a);
+    let flat_n = normalize(i.normal);
+    let mirror = u.fx[6].x;
+    let flow = u.fx[6].z;
+    var n = flat_n;
+    var color = i.color.rgb;
+    var alpha = i.color.a;
+    if (alpha > 0.0 && (mirror > 0.0 || flow > 0.0)) {
+        // Small wind ripples, and on rivers the same ripples carried down the flow map in two copies
+        // half a cycle apart (Vlachos 2010), whitening where the water runs fast.
+        let t = u.time.x;
+        let p = i.world.xz * 0.6;
+        var g = vec2<f32>(noise3(vec3<f32>(p, t * 0.7)) - 0.5, noise3(vec3<f32>(p + 31.7, t * 0.7)) - 0.5) * 0.25;
+        if (flow > 0.0 && u.fx[15].z > 0.5) {
+            let f = fx_at(fx_uv(i.world), 2);
+            var vel = (f.rg * 2.0 - 1.0) * u.fx[7].w * vec2<f32>(1.0, -1.0) * f.a;
+            let fast = length(vel);
+            // At most 8 m in a copy's life, so rapids do not shear into threads.
+            vel *= min(1.0, 2.0 / max(fast * flow, 1e-4));
+            if (fast > 0.05) {
+                let a = fract(t / 4.0);
+                let b = fract(t / 4.0 + 0.5);
+                let pa = (i.world.xz - vel * flow * a * 4.0) * 0.5;
+                let pb = (i.world.xz - vel * flow * b * 4.0) * 0.5 + 9.3;
+                let k = abs(1.0 - 2.0 * a);
+                let ga = vec2<f32>(noise3(vec3<f32>(pa, 1.0)), noise3(vec3<f32>(pa, 7.0))) - 0.5;
+                let gb = vec2<f32>(noise3(vec3<f32>(pb, 1.0)), noise3(vec3<f32>(pb, 7.0))) - 0.5;
+                g += mix(ga, gb, k) * min(fast * 0.35, 0.9);
+                let white = mix(fbm3(vec3<f32>(pa * 2.0, 3.0)), fbm3(vec3<f32>(pb * 2.0, 3.0)), k);
+                let foam = smoothstep(0.62, 0.8, white + 0.1 * min(fast - 1.5, 2.5)) * smoothstep(0.8, 3.0, fast);
+                color = mix(color, vec3<f32>(0.9, 0.94, 0.95), foam);
+                alpha = max(alpha, 0.9 * foam);
+            }
+        }
+        n = normalize(flat_n + vec3<f32>(g.x, 0.0, g.y) * min(1.0, 12.0 * u.fx[6].y + step(0.001, flow) * 0.5));
+    }
+    var c = shade(color, n, i.world, 0.2, 0.05, flat_n, sunlit(i.world, flat_n, i.clip.xy), 1.0);
+    c = air(c, i.world, i.clip.xy);
+    if (mirror > 0.0 && alpha > 0.0) {
+        let v = normalize(u.eye.xyz - i.world);
+        // Level water mirrors; falling sheets are white, not a mirror.
+        let level = smoothstep(0.7, 0.95, flat_n.y);
+        let f = (0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)) * mirror * level * smoothstep(0.0, 0.15, alpha);
+        var r = reflect(-v, n);
+        r.y = abs(r.y) + 1e-3;
+        var seen = sky_color(normalize(r));
+        // Water at the mirror's level sees the mirrored land; other lakes the sky.
+        if (u.fx[7].z > 0.5 && abs(i.world.y - u.fx[7].x) < 3.0) {
+            let uv = i.clip.xy / u.fx[1].zw + (n.xz - flat_n.xz) * u.fx[6].y * 4.0;
+            seen = textureSampleLevel(mirror_map, samp, clamp(uv, vec2<f32>(0.002), vec2<f32>(0.998)), 0.0).rgb;
+        }
+        c = mix(c, seen, f);
+        alpha = max(alpha, f);
+    }
+    return vec4<f32>(c, alpha);
+}
+
+// A fall while its water runs: the sheet's own flow map is its geometry — `uv.x` metres across,
+// `uv.y` the seconds the water there has fallen — so a pattern moved through time stretches as the
+// water speeds up. Its alpha map opens holes towards the foot.
+struct FallOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) extra: vec3<f32>,
+};
+@vertex
+fn fall_vs(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) extra: vec3<f32>) -> FallOut {
+    var o: FallOut;
+    o.clip = u.view_proj * vec4<f32>(pos, 1.0);
+    o.world = pos;
+    o.normal = normal;
+    o.uv = uv;
+    o.extra = extra; // share across, share down, a number per fall
+    return o;
+}
+@fragment
+fn fall_fs(i: FallOut) -> @location(0) vec4<f32> {
+    let t = i.uv.y - u.time.x * u.fx[6].z;
+    let seed = i.extra.z * 41.0;
+    let strands = fbm3(vec3<f32>(i.uv.x * 1.6, t * 2.4, seed));
+    let fine = fbm3(vec3<f32>(i.uv.x * 6.0, t * 5.0, seed + 9.0));
+    let water = 0.65 * strands + 0.35 * fine;
+    let down = i.extra.y;
+    let open = u.fx[6].w * mix(0.12, 0.62, down);
+    let side = smoothstep(0.0, 0.14, min(i.extra.x, 1.0 - i.extra.x) + 0.18 * (strands - 0.5));
+    let alpha = side * smoothstep(open, open + 0.22, water) * mix(0.92, 0.75, down);
+    if (alpha < 0.01) {
+        discard;
+    }
+    let n = normalize(i.normal + vec3<f32>(strands - 0.5, 0.0, fine - 0.5) * 0.9);
+    // Falling water is full of air: white, lit through as much as from the front.
+    let l = normalize(u.sun_dir.xyz);
+    let sun = sunlit_hard(i.world);
+    let lit = u.sun_light.rgb * RECIPROCAL_PI * sun * (0.55 + 0.45 * abs(dot(n, l)));
+    let c = mix(vec3<f32>(0.62, 0.76, 0.82), vec3<f32>(0.95, 0.97, 0.98), water) * (lit + u.hemi_sky.rgb * RECIPROCAL_PI);
+    return vec4<f32>(air(c, i.world, i.clip.xy), alpha);
 }
 
 // The sky: a full-screen triangle; each pixel's ray meets the dome (a sphere of radius flags.w
@@ -793,10 +1031,15 @@ fn sky_fs(i: SkyOut) -> @location(0) vec4<f32> {
     let c = dot(o, o) - u.flags.w * u.flags.w;
     let t = -b + sqrt(max(b * b - c, 0.0));
     let d = normalize(o + ray * t);
+    // The haze between the eye and the sky, out to where the thinning air ends it.
+    return vec4<f32>(haze(sky_color(d), u.eye.xyz + ray * u.fx[15].w * 8.0, i.clip.xy), 1.0);
+}
+// The sky's light from direction `d`.
+fn sky_color(d: vec3<f32>) -> vec3<f32> {
     if (u.flags.z > 0.5) {
         let azimuth = atan2(d.x, -d.z);
         let uv = vec2<f32>(fract(azimuth / (2.0 * PI) + 1.0), acos(clamp(d.y, -1.0, 1.0)) / PI);
-        return vec4<f32>(textureSampleLevel(sky_map, samp, uv, 0.0).rgb, 1.0);
+        return textureSampleLevel(sky_map, samp, uv, 0.0).rgb;
     }
     // The gradient dome: horizon → zenith above, quickly to the dark ground below.
     let zenith = vec3<f32>(0.0176, 0.0595, 0.1946);
@@ -808,7 +1051,7 @@ fn sky_fs(i: SkyOut) -> @location(0) vec4<f32> {
     } else {
         col = mix(horizon, ground, min(1.0, -d.y * 10.0));
     }
-    return vec4<f32>(col, 1.0);
+    return col;
 }
 ";
 
@@ -1123,6 +1366,8 @@ pub struct Detail {
     pub albedo: Image,
     /// Tangent-space normal, seamless.
     pub normal: Image,
+    /// The tile's relief (grey), for parallax displacement.
+    pub height: Option<Image>,
     /// Metres per repeat.
     pub tile_m: f32,
     /// Anti-tiling: detile, macro variation, macro size (m; 0 = 50 × the tile), cliff (0 / 1).
@@ -1143,11 +1388,12 @@ pub struct TerrainInfo {
 }
 
 struct Gpu {
-    terrain: wgpu::RenderPipeline,
+    /// The terrain, plain and with its fine relief.
+    terrain: [wgpu::RenderPipeline; 2],
     /// Unlit translucent triangles (the grid selection): the line stages on a triangle list.
     flat: wgpu::RenderPipeline,
     /// X-ray: the terrain blended at 1 − x-ray, writing depth below 0.5 (three's depthWrite).
-    terrain_see: [wgpu::RenderPipeline; 2],
+    terrain_see: [[wgpu::RenderPipeline; 2]; 2],
     /// Caves depth-tested, and over the terrain while x-rayed (no depth test, no depth write).
     caves: [wgpu::RenderPipeline; 2],
     instances: wgpu::RenderPipeline,
@@ -1160,11 +1406,134 @@ struct Gpu {
     sampler: wgpu::Sampler,
     tile_sampler: wgpu::Sampler,
     samples: u32,
-    /// Textures bound in slots 2–6 (a 1 × 1 stand-in where nothing is loaded).
-    /// Bindings 2–15: the maps (2–5), the sky (6), the detail weights and tiles (7–15).
-    textures: [wgpu::TextureView; 15],
+    /// The textures of [`TEXTURE_SLOTS`] (a 1 × 1 stand-in where nothing is loaded): the maps,
+    /// the sky, the detail weights and tiles.
+    textures: [wgpu::TextureView; 14],
     bind_group: wgpu::BindGroup,
     post: PostGpu,
+    /// The sun's shadow map, and the passes filling it: terrain, scatter instances.
+    shadow: wgpu::TextureView,
+    shadow_pipelines: [wgpu::RenderPipeline; 2],
+    shadow_group: wgpu::BindGroup,
+    /// The effect maps ([`fx::WGSL`]'s `fx_map`): occlusion and dust, lava flow, river flow.
+    fx_map: wgpu::TextureView,
+    /// The mirrored scene's uniforms and group.
+    mirror_uniforms: wgpu::Buffer,
+    mirror_group: wgpu::BindGroup,
+    /// The terrain (plain, with relief) and the scatter, cut off at the mirror's plane.
+    mirrored: [wgpu::RenderPipeline; 2],
+    mirrored_instances: wgpu::RenderPipeline,
+    /// Water, falls and particles bind fewer textures and the mirror.
+    water_layout: wgpu::BindGroupLayout,
+    falls: wgpu::RenderPipeline,
+    puffs: wgpu::RenderPipeline,
+}
+
+/// The bindings of [`Gpu::textures`]: 4 is the shadow map's.
+const TEXTURE_SLOTS: [u32; 14] = [2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+/// The sky's place among them.
+const SKY: usize = 3;
+
+/// The mirrored scene the water reflects, at half the view's size.
+struct Mirror {
+    size: [u32; 2],
+    view: wgpu::TextureView,
+    msaa: Option<wgpu::TextureView>,
+    depth: wgpu::TextureView,
+}
+
+/// A point of a running fall: position, normal, (metres across, seconds fallen), (share across,
+/// share down, a number per fall).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct FallVertex {
+    pos: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+    extra: [f32; 3],
+}
+
+/// The falls while their water runs ([`FallVertex`]).
+fn running_falls(falls: &[FallSheet], extent_m: [f32; 2]) -> (Vec<FallVertex>, Vec<u32>) {
+    let (mut v, mut idx) = (Vec::new(), Vec::new());
+    for (k, f) in falls.iter().enumerate() {
+        let sheet = jd_terrain::fall_sheets(std::slice::from_ref(f), extent_m);
+        let at = v.len() as u32;
+        let seed = (k as f32 * 0.618_034).fract();
+        let uv = sheet.uvs.as_chunks::<2>().0;
+        for ((p, n), uv) in sheet
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(sheet.normals.as_chunks::<3>().0)
+            .zip(uv)
+        {
+            let drop = (f.lip[2] - f.base[2]).max(1e-3);
+            let fallen = (f.lip[2] - p[1]).max(0.0);
+            v.push(FallVertex {
+                pos: *p,
+                normal: *n,
+                // Free fall: the seconds since the lip.
+                uv: [uv[0] * f.width_m, (2.0 * fallen / 9.81).sqrt()],
+                extra: [uv[0], (fallen / drop).min(1.0), seed],
+            });
+        }
+        idx.extend(sheet.indices.iter().map(|i| i + at));
+    }
+    (v, idx)
+}
+
+/// The effects as the core planned them for this world (`effects.plan`).
+#[derive(Clone, Default)]
+pub struct FxPlan {
+    /// Mist, spray, surf, sand, dust, smoke.
+    pub emitters: Vec<Emitter>,
+    /// Hidden sky and settled dust (grey), lava and river flow maps; south first.
+    pub occlusion: Option<Image>,
+    /// See [`FxPlan::occlusion`].
+    pub dust: Option<Image>,
+    /// See [`FxPlan::occlusion`].
+    pub lava: Option<Image>,
+    /// See [`FxPlan::occlusion`].
+    pub water: Option<Image>,
+    /// The flow maps' top speeds: rivers, lava (m/s).
+    pub speeds: [f32; 2],
+    /// The melt's colours, cool to hot.
+    pub lava_colors: [[f32; 3]; 4],
+}
+
+impl FxPlan {
+    fn layers_any(&self) -> bool {
+        [&self.occlusion, &self.dust, &self.lava, &self.water]
+            .iter()
+            .any(|m| m.is_some())
+    }
+
+    /// The maps as the shader's layers, when there is any.
+    fn layers(&self) -> Option<([u32; 2], Vec<u8>)> {
+        let any = [&self.occlusion, &self.dust, &self.lava, &self.water]
+            .into_iter()
+            .flatten()
+            .next()?;
+        let [w, h] = any.size;
+        let n = (w * h) as usize;
+        let fits = |i: &&Image| i.size == [w, h];
+        let mut out = vec![0u8; n * 4 * 3];
+        for (channel, img) in [(0, &self.occlusion), (1, &self.dust)] {
+            if let Some(i) = img.as_ref().filter(fits) {
+                for k in 0..n {
+                    out[k * 4 + channel] = i.rgba[k * 4];
+                }
+            }
+        }
+        for (layer, img) in [(1, &self.lava), (2, &self.water)] {
+            if let Some(i) = img.as_ref().filter(fits) {
+                out[layer * n * 4..(layer + 1) * n * 4].copy_from_slice(&i.rgba);
+            }
+        }
+        Some(([w, h], out))
+    }
 }
 
 struct Targets {
@@ -1722,6 +2091,18 @@ pub struct Viewport {
     shore_segments: usize,
     sea_vertices: usize,
     started: std::time::Instant,
+    /// Show the scene at this many seconds instead of the clock (flythrough frames, tests).
+    pub at_seconds: Option<f32>,
+    effects: Effects,
+    plan: FxPlan,
+    pending_fx: bool,
+    particles: Option<(wgpu::Buffer, u32)>,
+    pending_falls: Option<(Vec<FallVertex>, Vec<u32>)>,
+    falls_mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    lake_level: Option<f32>,
+    mirror: Option<Mirror>,
+    /// The water's bind group (rebuilt when what it binds changes).
+    water_group: Option<wgpu::BindGroup>,
 }
 
 impl Default for Viewport {
@@ -1786,6 +2167,16 @@ impl Default for Viewport {
             shore_segments: 0,
             sea_vertices: 0,
             started: std::time::Instant::now(),
+            at_seconds: None,
+            effects: Effects::default(),
+            plan: FxPlan::default(),
+            pending_fx: false,
+            particles: None,
+            pending_falls: None,
+            falls_mesh: None,
+            lake_level: None,
+            mirror: None,
+            water_group: None,
         }
     }
 }
@@ -2063,6 +2454,7 @@ impl Viewport {
         self.pending = None;
         self.info = None;
         self.set_maps(None);
+        self.set_fx_plan(FxPlan::default());
         self.dirty = true;
     }
 
@@ -2180,6 +2572,7 @@ impl Viewport {
             (Some(l), Some((pv, extent))) => lakes_mesh(pv, l, self.murk.as_ref(), *extent, &look),
             _ => None,
         };
+        self.pending_falls = Some((Vec::new(), Vec::new()));
         // The falls ride on the lakes' geometry (the same transparent water pipeline). They come
         // cell-centred (`(c + 0.5)·extent/n`); this grid puts cell c at `c·extent/(n − 1)`.
         if let (false, Some((pv, extent))) = (self.falls.is_empty(), &self.shown) {
@@ -2201,13 +2594,27 @@ impl Viewport {
                     }
                 })
                 .collect();
-            let (fv, fi) = falls_mesh(&falls, *extent);
+            let running = self.effects.water.flow > 0.0;
+            if running {
+                self.pending_falls = Some(running_falls(&falls, *extent));
+            }
+            let (fv, fi) = falls_mesh(&falls, *extent, running);
             let (lv, li, wet) = built.get_or_insert_with(|| (Vec::new(), Vec::new(), 0));
             let at = lv.len() as u32;
             lv.extend(fv);
             li.extend(fi.into_iter().map(|i| i + at));
             let _ = wet;
         }
+        // The lakes' own level, for the mirror: the middle one of their wet points.
+        self.lake_level = built.as_ref().and_then(|(v, _, wet)| {
+            let mut y: Vec<f32> = v
+                .iter()
+                .filter(|v| *wet > 0 && v.color[3] > 0.0)
+                .map(|v| v.pos[1])
+                .collect();
+            let mid = y.len() / 2;
+            (!y.is_empty()).then(|| *y.select_nth_unstable_by(mid, f32::total_cmp).1)
+        });
         self.lake_cells = built.as_ref().map_or(0, |b| b.2);
         self.pending_lakes = Some(built);
         self.dirty = true;
@@ -2390,6 +2797,39 @@ impl Viewport {
         self.sea.as_ref().is_some_and(|s| !s.waves.is_empty()) && self.sea_vertices <= 70_000
     }
 
+    /// The effects to draw with ([`Effects`]; the default draws the plain scene).
+    pub fn set_effects(&mut self, effects: Effects) {
+        if effects == self.effects {
+            return;
+        }
+        let running = |e: &Effects| e.water.flow > 0.0;
+        let falls = running(&effects) != running(&self.effects);
+        let l = &effects.light;
+        self.post = Post {
+            exposure: l.exposure as f32,
+            bloom: l.bloom as f32,
+            vignette: l.vignette as f32,
+            threshold: l.bloom_threshold as f32,
+        };
+        self.effects = effects;
+        if falls {
+            self.rebuild_lakes();
+        }
+        self.dirty = true;
+    }
+
+    /// Where the effects happen in this world (`effects.plan`).
+    pub fn set_fx_plan(&mut self, plan: FxPlan) {
+        self.plan = plan;
+        self.pending_fx = true;
+        self.dirty = true;
+    }
+
+    /// Particles drawn, for readouts and tests.
+    pub fn particle_count(&self) -> u32 {
+        self.particles.as_ref().map_or(0, |p| p.1)
+    }
+
     /// Fog amount 0..1 (the Sun panel's Fog).
     pub fn set_fog(&mut self, amount: f32) {
         self.fog = amount;
@@ -2520,19 +2960,63 @@ impl Viewport {
         let mut rebind = false;
         if let Some(maps) = self.pending_maps.take() {
             let views = maps_views(rs, maps.as_ref());
-            gpu.textures[..4].clone_from_slice(&views[..4]);
-            gpu.textures[5..].clone_from_slice(&views[4..]);
+            gpu.textures[..SKY].clone_from_slice(&views[..SKY]);
+            gpu.textures[SKY + 1..].clone_from_slice(&views[SKY..]);
             rebind = true;
         }
         if let Some(sky) = self.pending_sky.take() {
-            gpu.textures[4] = match &sky {
+            gpu.textures[SKY] = match &sky {
                 Some(img) => upload_image(rs, img, true, false),
                 None => stand_in(rs, true),
             };
             rebind = true;
         }
+        if std::mem::take(&mut self.pending_fx) {
+            gpu.fx_map = fx_layers(rs, self.plan.layers());
+            rebind = true;
+            // Emitters come in layer metres; this grid puts cell c at `c·extent/(n − 1)`.
+            let p = self.shown.as_ref().map_or_else(Vec::new, |(pv, extent)| {
+                let moved: Vec<Emitter> = self
+                    .plan
+                    .emitters
+                    .iter()
+                    .map(|e| Emitter {
+                        at: [
+                            cell_to_grid(e.at[0], pv.width, extent[0]),
+                            cell_to_grid(e.at[1], pv.height, extent[1]),
+                            e.at[2],
+                        ],
+                        ..e.clone()
+                    })
+                    .collect();
+                fx::particles(&moved, *extent)
+            });
+            self.particles = (!p.is_empty()).then(|| {
+                (
+                    vertex_buffer(rs, "particles", bytemuck::cast_slice(&p)),
+                    p.len() as u32,
+                )
+            });
+        }
+        if let Some((v, i)) = self.pending_falls.take() {
+            use wgpu::util::DeviceExt as _;
+            self.falls_mesh = (!i.is_empty()).then(|| {
+                (
+                    vertex_buffer(rs, "running falls", bytemuck::cast_slice(&v)),
+                    rs.device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("running falls' indices"),
+                            contents: bytemuck::cast_slice(&i),
+                            usage: wgpu::BufferUsages::INDEX,
+                        }),
+                    i.len() as u32,
+                )
+            });
+        }
         if rebind {
-            gpu.bind_group = bind_group(rs, gpu);
+            gpu.bind_group = bind_group(rs, gpu, &gpu.uniforms);
+            gpu.mirror_group = bind_group(rs, gpu, &gpu.mirror_uniforms);
+            self.water_group = None;
         }
         if let Some(pending) = self.pending_caves.take() {
             use wgpu::util::DeviceExt as _;
@@ -2720,7 +3204,10 @@ impl Viewport {
         } else {
             self.rain_buf = None;
         }
-        if self.waves_animate() {
+        let particles = self.particles.as_ref().map_or(0, |p| p.1 as usize);
+        if self.at_seconds.is_none()
+            && (self.waves_animate() || fx::animates(&self.effects, particles))
+        {
             self.dirty = true;
             ui.ctx().request_repaint();
         }
@@ -2883,7 +3370,27 @@ impl Viewport {
         let (right, up, forward) = cam.basis(aspect);
         let fog = fog_planes(cam.size, self.fog);
         let w = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
+        let info = self.info.as_ref();
+        let extent = info.map_or([1.0, 1.0], |i| i.extent_m);
+        let range = info.map_or([0.0, 1.0], |i| i.range_m);
+        // The scatter stands on the ground and the fine relief lifts it: room for both.
+        let above = self.effects.surface.noise_m as f32 + 0.01 * cam.size;
+        let (light_vp, shadow) = fx::sun_view(dir, extent, [range[0], range[1] + above]);
         Uniforms {
+            light_vp,
+            fx: fx::uniforms(
+                &self.effects,
+                &fx::World {
+                    extent_m: extent,
+                    range_m: range,
+                    shadow,
+                    mirror_y: self.mirror_level(),
+                    mirror_pass: false,
+                    maps: self.plan.layers_any(),
+                    speeds: self.plan.speeds,
+                    lava: self.plan.lava_colors,
+                },
+            ),
             view_proj: cam.view_proj(aspect),
             eye: w(cam.eye()),
             right: w(right),
@@ -2903,7 +3410,8 @@ impl Viewport {
                 cam.size * 40.0,
             ],
             time: [
-                self.started.elapsed().as_secs_f32(),
+                self.at_seconds
+                    .unwrap_or_else(|| self.started.elapsed().as_secs_f32()),
                 self.sea.as_ref().map_or(0, |s| s.waves.len().min(3)) as f32,
                 f32::from(u8::from(self.waves_animate())),
                 self.xray,
@@ -2959,11 +3467,35 @@ impl Viewport {
         r
     }
 
+    /// The height the water mirrors the land at, while it reflects: the sea's, else the lakes'.
+    fn mirror_level(&self) -> Option<f32> {
+        (self.effects.water.reflection > 0.0)
+            .then(|| self.sea.as_ref().map(|s| s.level_m).or(self.lake_level))
+            .flatten()
+    }
+
     fn render(&mut self, rs: &RenderState, size: [u32; 2]) {
-        let u = self.uniforms(size[0] as f32 / size[1] as f32);
-        let (Some(gpu), Some(t), Some(mesh)) = (&self.gpu, &self.targets, &self.mesh) else {
+        let mut u = self.uniforms(size[0] as f32 / size[1] as f32);
+        // The mirror: while the water reflects and there is a level to mirror at.
+        let half = [(size[0] / 2).max(1), (size[1] / 2).max(1)];
+        let level = self.mirror_level();
+        if let (Some(gpu), true) = (&self.gpu, level.is_some())
+            && self.mirror.as_ref().is_none_or(|m| m.size != half)
+        {
+            self.mirror = Some(create_mirror(rs, gpu.samples, half));
+            self.water_group = None;
+        } else if level.is_none() && self.mirror.take().is_some() {
+            self.water_group = None;
+        }
+        if let (Some(gpu), None) = (&self.gpu, &self.water_group) {
+            self.water_group = Some(water_group(rs, gpu, self.mirror.as_ref().map(|m| &m.view)));
+        }
+        let (Some(gpu), Some(t), Some(mesh), Some(water)) =
+            (&self.gpu, &self.targets, &self.mesh, &self.water_group)
+        else {
             return;
         };
+        (u.fx[1][2], u.fx[1][3]) = (size[0] as f32, size[1] as f32);
         rs.queue
             .write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(&u));
         let mut encoder = rs
@@ -2971,6 +3503,78 @@ impl Viewport {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("viewport"),
             });
+        let relief = usize::from(self.effects.surface.noise_m > 0.0);
+        if self.effects.light.shadows > 0.0 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sun shadows"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(depth_attachment(&gpu.shadow, true)),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &gpu.shadow_group, &[]);
+            pass.set_pipeline(&gpu.shadow_pipelines[0]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, 0..1);
+            if let Some((shape, n, at, count)) = &self.instances {
+                pass.set_pipeline(&gpu.shadow_pipelines[1]);
+                pass.set_vertex_buffer(0, shape.slice(..));
+                pass.set_vertex_buffer(1, at.slice(..));
+                pass.draw(0..*n, 0..*count);
+            }
+        }
+        if let (Some(m), Some(y)) = (&self.mirror, level) {
+            // The same scene from under the plane: what a flat water surface shows.
+            let below = |v: [f32; 4]| [v[0], -v[1], v[2], v[3]];
+            let mut r = Uniforms {
+                view_proj: fx::mirrored(u.view_proj, y),
+                eye: [u.eye[0], 2.0 * y - u.eye[1], u.eye[2], u.eye[3]],
+                right: below(u.right),
+                up: below(u.up),
+                forward: below(u.forward),
+                ..u
+            };
+            r.fx[7][1] = 1.0;
+            rs.queue
+                .write_buffer(&gpu.mirror_uniforms, 0, bytemuck::bytes_of(&r));
+            let (view, resolve) = match &m.msaa {
+                Some(msaa) => (msaa, Some(&m.view)),
+                None => (&m.view, None),
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mirror"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: resolve,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(depth_attachment(&m.depth, false)),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &gpu.mirror_group, &[]);
+            pass.set_pipeline(&gpu.sky);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&gpu.mirrored[relief]);
+            for (v, i, n) in self.skirt.iter().map(|(v, i, n)| (v, i, *n)).chain([(
+                &mesh.vertices,
+                &mesh.indices,
+                mesh.count,
+            )]) {
+                pass.set_vertex_buffer(0, v.slice(..));
+                pass.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..n, 0, 0..1);
+            }
+            if let Some((shape, n, at, count)) = &self.instances {
+                pass.set_pipeline(&gpu.mirrored_instances);
+                pass.set_vertex_buffer(0, shape.slice(..));
+                pass.set_vertex_buffer(1, at.slice(..));
+                pass.draw(0..*n, 0..*count);
+            }
+        }
         {
             let bg = color::BG0;
             let clear = wgpu::Color {
@@ -3007,7 +3611,7 @@ impl Viewport {
             pass.set_bind_group(0, &gpu.bind_group, &[]);
             pass.set_pipeline(&gpu.sky);
             pass.draw(0..3, 0..1);
-            pass.set_pipeline(&gpu.terrain);
+            pass.set_pipeline(&gpu.terrain[0]);
             // The skirt first (the desktop's renderOrder −0.5), then the world.
             if let Some((v, i, n)) = &self.skirt {
                 pass.set_vertex_buffer(0, v.slice(..));
@@ -3028,9 +3632,10 @@ impl Viewport {
                     }
                 }
             };
+            pass.set_pipeline(&gpu.terrain[relief]);
             if xray {
                 draw_caves(&mut pass, true);
-                pass.set_pipeline(&gpu.terrain_see[usize::from(self.xray >= 0.5)]);
+                pass.set_pipeline(&gpu.terrain_see[relief][usize::from(self.xray >= 0.5)]);
             }
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -3058,6 +3663,7 @@ impl Viewport {
                 pass.draw(0..*n, 0..1);
             }
             // Transparent last, as three sorts it: the lakes, then the sea.
+            pass.set_bind_group(0, water, &[]);
             if let Some((v, i, n)) = &self.lakes_mesh {
                 pass.set_pipeline(&gpu.lakes);
                 pass.set_vertex_buffer(0, v.slice(..));
@@ -3070,6 +3676,18 @@ impl Viewport {
                 pass.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..*n, 0, 0..1);
             }
+            if let Some((v, i, n)) = &self.falls_mesh {
+                pass.set_pipeline(&gpu.falls);
+                pass.set_vertex_buffer(0, v.slice(..));
+                pass.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..*n, 0, 0..1);
+            }
+            if let Some((buf, n)) = &self.particles {
+                pass.set_pipeline(&gpu.puffs);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..6, 0..*n);
+            }
+            pass.set_bind_group(0, &gpu.bind_group, &[]);
             // The grid overlay (the desktop's renderOrder 5 and 6): lines, then the selection.
             if let Some((buf, n)) = &self.grid_bufs[0] {
                 pass.set_pipeline(&gpu.lines);
@@ -3169,23 +3787,41 @@ fn stand_in(rs: &RenderState, srgb: bool) -> wgpu::TextureView {
     upload_image(rs, &img, srgb, false)
 }
 
-/// The maps' views for bindings 2–5 and 7–16: albedo, normal, roughness, emissive, then the
-/// detail weights, the four tiles' albedos, their four normals and the multiply map (stand-ins
-/// where absent).
+/// `color` with `data`'s channel `from` in its alpha (resampled to its size): two maps in one slot.
+fn with_alpha(color: &Image, data: &Image, from: usize) -> Image {
+    let mut out = color.clone();
+    let [w, h] = color.size;
+    for (k, px) in out.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (k as u32 % w, k as u32 / w);
+        let (sx, sy) = (x * data.size[0] / w, y * data.size[1] / h.max(1));
+        px[3] = data.rgba[((sy * data.size[0] + sx) * 4) as usize + from];
+    }
+    out
+}
+
+/// The maps' views for bindings 2, 3 and 5 and 7–16: albedo (roughness in its alpha), normal,
+/// emissive, then the detail weights, the four tiles' albedos, their four normals (each tile's
+/// height in its alpha) and the multiply map (stand-ins where absent).
 fn maps_views(rs: &RenderState, maps: Option<&Maps>) -> Vec<wgpu::TextureView> {
     let img = |i: Option<&Image>, srgb| {
         i.map_or_else(|| stand_in(rs, srgb), |i| upload_image(rs, i, srgb, true))
     };
     let tile = |k: usize| maps.and_then(|m| m.details.get(k));
+    let base = maps.map(|m| with_alpha(&m.albedo, &m.roughness, 1));
     let mut v = vec![
-        img(maps.map(|m| &m.albedo), true),
+        img(base.as_ref(), true),
         img(maps.map(|m| &m.normal), false),
-        img(maps.map(|m| &m.roughness), false),
         img(maps.and_then(|m| m.emissive.as_ref()), true),
         img(maps.and_then(|m| m.detail_weights.as_ref()), false),
     ];
     v.extend((0..4).map(|k| img(tile(k).map(|d| &d.albedo), true)));
-    v.extend((0..4).map(|k| img(tile(k).map(|d| &d.normal), false)));
+    v.extend((0..4).map(|k| {
+        let n = tile(k).map(|d| match &d.height {
+            Some(h) => with_alpha(&d.normal, h, 0),
+            None => d.normal.clone(),
+        });
+        img(n.as_ref(), false)
+    }));
     v.push(
         maps.and_then(|m| m.multiply.as_ref())
             .map_or_else(|| white(rs), |i| upload_image(rs, i, true, true)),
@@ -3202,7 +3838,138 @@ fn white(rs: &RenderState) -> wgpu::TextureView {
     upload_image(rs, &img, true, false)
 }
 
-fn bind_group(rs: &RenderState, gpu: &Gpu) -> wgpu::BindGroup {
+fn vertex_buffer(rs: &RenderState, label: &str, contents: &[u8]) -> wgpu::Buffer {
+    use wgpu::util::DeviceExt as _;
+    rs.device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents,
+            usage: wgpu::BufferUsages::VERTEX,
+        })
+}
+
+/// A cleared depth attachment, kept for sampling when `store`.
+fn depth_attachment(
+    view: &wgpu::TextureView,
+    store: bool,
+) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+    wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations {
+            load: wgpu::LoadOp::Clear(1.0),
+            store: if store {
+                wgpu::StoreOp::Store
+            } else {
+                wgpu::StoreOp::Discard
+            },
+        }),
+        stencil_ops: None,
+    }
+}
+
+/// The effect maps as a three-layer texture (1 × 1 and empty without any).
+fn fx_layers(rs: &RenderState, layers: Option<([u32; 2], Vec<u8>)>) -> wgpu::TextureView {
+    use wgpu::util::DeviceExt as _;
+    let ([width, height], data) = layers.unwrap_or(([1, 1], vec![0; 12]));
+    rs.device
+        .create_texture_with_data(
+            &rs.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("effect maps"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 3,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &data,
+        )
+        .create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+}
+
+fn create_mirror(rs: &RenderState, samples: u32, size: [u32; 2]) -> Mirror {
+    let target = |label, format, samples, usage| {
+        rs.device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    };
+    let draw = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    Mirror {
+        size,
+        view: target(
+            "mirror",
+            post::HDR,
+            1,
+            draw | wgpu::TextureUsages::TEXTURE_BINDING,
+        ),
+        msaa: (samples > 1).then(|| target("mirror msaa", post::HDR, samples, draw)),
+        depth: target("mirror depth", DEPTH, samples, draw),
+    }
+}
+
+/// The terrain's bind group reading `uniforms` (the view's, or the mirrored view's).
+fn bind_group(rs: &RenderState, gpu: &Gpu, uniforms: &wgpu::Buffer) -> wgpu::BindGroup {
+    let view = |binding, view| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    };
+    let sampler = |binding, s| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Sampler(s),
+    };
+    let mut entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniforms.as_entire_binding(),
+        },
+        sampler(1, &gpu.sampler),
+        view(4, &gpu.shadow),
+        sampler(17, &gpu.tile_sampler),
+        view(18, &gpu.fx_map),
+    ];
+    entries.extend(
+        TEXTURE_SLOTS
+            .iter()
+            .zip(&gpu.textures)
+            .map(|(b, t)| view(*b, t)),
+    );
+    rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("viewport"),
+        layout: &gpu.layout,
+        entries: &entries,
+    })
+}
+
+/// The water's, falls' and particles' bind group, reflecting `mirror`.
+fn water_group(rs: &RenderState, gpu: &Gpu, mirror: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
+    let blank = mirror.is_none().then(|| stand_in(rs, false));
+    let view = |binding, view| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    };
     let mut entries = vec![
         wgpu::BindGroupEntry {
             binding: 0,
@@ -3212,20 +3979,14 @@ fn bind_group(rs: &RenderState, gpu: &Gpu) -> wgpu::BindGroup {
             binding: 1,
             resource: wgpu::BindingResource::Sampler(&gpu.sampler),
         },
+        view(4, &gpu.shadow),
+        view(6, &gpu.textures[SKY]),
+        view(18, &gpu.fx_map),
     ];
-    for (k, view) in gpu.textures.iter().enumerate() {
-        entries.push(wgpu::BindGroupEntry {
-            binding: 2 + k as u32,
-            resource: wgpu::BindingResource::TextureView(view),
-        });
-    }
-    entries.push(wgpu::BindGroupEntry {
-        binding: 17,
-        resource: wgpu::BindingResource::Sampler(&gpu.tile_sampler),
-    });
+    entries.extend(mirror.or(blank.as_ref()).map(|m| view(19, m)));
     rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("viewport"),
-        layout: &gpu.layout,
+        label: Some("water"),
+        layout: &gpu.water_layout,
         entries: &entries,
     })
 }
@@ -3245,17 +4006,22 @@ fn create_gpu(rs: &RenderState) -> Gpu {
     };
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("viewport"),
-        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        source: wgpu::ShaderSource::Wgsl(format!("{SHADER}{}", fx::WGSL).into()),
     });
-    let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("viewport uniforms"),
-        size: std::mem::size_of::<Uniforms>() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let uniform_buffer = |label| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    };
+    let uniforms = uniform_buffer("viewport uniforms");
+    let mirror_uniforms = uniform_buffer("mirror uniforms");
+    // The puffs light themselves in the vertex stage.
     let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D2,
@@ -3263,48 +4029,68 @@ fn create_gpu(rs: &RenderState) -> Gpu {
         },
         count: None,
     };
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("viewport"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            texture_entry(2),
-            texture_entry(3),
-            texture_entry(4),
-            texture_entry(5),
+    let uniform_entry = wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let sampler_entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+    let shadow_entry = wgpu::BindGroupLayoutEntry {
+        binding: 4,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let fx_entry = wgpu::BindGroupLayoutEntry {
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        ..texture_entry(18)
+    };
+    let group_layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(label),
+            entries,
+        })
+    };
+    // Sixteen textures: what every WebGPU device allows a stage.
+    let mut entries = vec![
+        uniform_entry,
+        sampler_entry(1),
+        shadow_entry,
+        sampler_entry(17),
+        fx_entry,
+    ];
+    entries.extend(TEXTURE_SLOTS.map(texture_entry));
+    let layout = group_layout("viewport", &entries);
+    let water_layout = group_layout(
+        "water",
+        &[
+            uniform_entry,
+            sampler_entry(1),
+            shadow_entry,
             texture_entry(6),
-            texture_entry(7),
-            texture_entry(8),
-            texture_entry(9),
-            texture_entry(10),
-            texture_entry(11),
-            texture_entry(12),
-            texture_entry(13),
-            texture_entry(14),
-            texture_entry(15),
-            texture_entry(16),
-            wgpu::BindGroupLayoutEntry {
-                binding: 17,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
+            fx_entry,
+            texture_entry(19),
         ],
-    });
+    );
+    let shadow_layout = group_layout("sun shadows", &[uniform_entry]);
     // The detail tiles repeat both ways (the main sampler clamps v for the sky's poles).
     let tile_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("viewport-tiles"),
@@ -3324,11 +4110,16 @@ fn create_gpu(rs: &RenderState) -> Gpu {
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("viewport"),
-        bind_group_layouts: &[Some(&layout)],
-        immediate_size: 0,
-    });
+    let pipeline_layout_of = |label, layout: &wgpu::BindGroupLayout| {
+        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        })
+    };
+    let pipeline_layout = pipeline_layout_of("viewport", &layout);
+    let water_pipeline_layout = pipeline_layout_of("water", &water_layout);
+    let shadow_pipeline_layout = pipeline_layout_of("sun shadows", &shadow_layout);
     let attributes =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2];
     let multisample = wgpu::MultisampleState {
@@ -3336,76 +4127,84 @@ fn create_gpu(rs: &RenderState) -> Gpu {
         ..Default::default()
     };
     let target = [Some(post::HDR.into())];
-    let terrain = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("terrain"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &attributes,
-            })],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample,
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &target,
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-    let instance_attributes = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32];
-    let instances = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("scatter instances"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("inst_vs"),
-            compilation_options: Default::default(),
-            buffers: &[
-                Some(wgpu::VertexBufferLayout {
+    let terrain_with = |vs: &str, fs: &str| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("terrain"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &attributes,
-                }),
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<[f32; 5]>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &instance_attributes,
-                }),
-            ],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample,
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &target,
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample,
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &target,
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let instance_attributes = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32];
+    let instances_with = |fs: &str| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scatter instances"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("inst_vs"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attributes,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<[f32; 5]>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &instance_attributes,
+                    }),
+                ],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample,
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &target,
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let terrain = ["vs_main", "vs_relief"].map(|vs| terrain_with(vs, "fs_main"));
+    let instances = instances_with("fs_main");
+    let mirrored = ["vs_main", "vs_relief"].map(|vs| terrain_with(vs, "fs_mirror"));
+    let mirrored_instances = instances_with("fs_mirror");
     // The see-through terrain and the caves: the terrain's layout and stages, other depth and blend.
     let mesh_pipeline = |label: &str,
                          vs: &str,
@@ -3451,10 +4250,10 @@ fn create_gpu(rs: &RenderState) -> Gpu {
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &attributes,
     })];
-    let see = |label, write| {
+    let see = |label, vs: &str, write| {
         mesh_pipeline(
             label,
-            "vs_main",
+            vs,
             "fs_main",
             &terrain_layout,
             wgpu::CompareFunction::Less,
@@ -3462,10 +4261,12 @@ fn create_gpu(rs: &RenderState) -> Gpu {
             Some(wgpu::BlendState::ALPHA_BLENDING),
         )
     };
-    let terrain_see = [
-        see("terrain x-ray", true),
-        see("terrain x-ray, no depth", false),
-    ];
+    let terrain_see = ["vs_main", "vs_relief"].map(|vs| {
+        [
+            see("terrain x-ray", vs, true),
+            see("terrain x-ray, no depth", vs, false),
+        ]
+    });
     let cave_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Float32x2];
     let cave_layout = [Some(wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<CaveVertex>() as u64,
@@ -3520,7 +4321,7 @@ fn create_gpu(rs: &RenderState) -> Gpu {
     let lake_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4];
     let lakes = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("lakes"),
-        layout: Some(&pipeline_layout),
+        layout: Some(&water_pipeline_layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("lake_vs"),
@@ -3551,7 +4352,7 @@ fn create_gpu(rs: &RenderState) -> Gpu {
     });
     let sea = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sea"),
-        layout: Some(&pipeline_layout),
+        layout: Some(&water_pipeline_layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("sea_vs"),
@@ -3635,7 +4436,143 @@ fn create_gpu(rs: &RenderState) -> Gpu {
         multiview_mask: None,
         cache: None,
     });
+    let shadow = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("sun shadow map"),
+            size: wgpu::Extent3d {
+                width: fx::SHADOW_PX,
+                height: fx::SHADOW_PX,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let shape_layout = || {
+        Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &attributes,
+        })
+    };
+    let shadow_pipeline = |vs: &str, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sun shadows"),
+            layout: Some(&shadow_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers,
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let shadow_pipelines = [
+        shadow_pipeline("shadow_vs", &[shape_layout()]),
+        shadow_pipeline(
+            "shadow_inst_vs",
+            &[
+                shape_layout(),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<[f32; 5]>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &instance_attributes,
+                }),
+            ],
+        ),
+    ];
+    let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sun shadows"),
+        layout: &shadow_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniforms.as_entire_binding(),
+        }],
+    });
+    // Blended, depth-tested, writing no depth, like the water they belong to.
+    let airy = |label: &str, vs: &str, fs: &str, buffer: wgpu::VertexBufferLayout| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&water_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &[Some(buffer)],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample,
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &blended,
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let falls = airy(
+        "running falls",
+        "fall_vs",
+        "fall_fs",
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<FallVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x3],
+        },
+    );
+    let puffs = airy(
+        "particles",
+        "puff_vs",
+        "puff_fs",
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<fx::Particle>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4],
+        },
+    );
+    // Replaced right below; wgpu needs a real group to start from.
+    let empty = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &group_layout("empty", &[]),
+        entries: &[],
+    });
     let mut gpu = Gpu {
+        shadow,
+        shadow_pipelines,
+        shadow_group,
+        fx_map: fx_layers(rs, None),
+        mirror_uniforms,
+        mirror_group: empty.clone(),
+        mirrored,
+        mirrored_instances,
+        water_layout,
+        falls,
+        puffs,
         terrain,
         flat,
         terrain_see,
@@ -3650,37 +4587,16 @@ fn create_gpu(rs: &RenderState) -> Gpu {
         sampler,
         tile_sampler,
         samples,
-        textures: [
-            stand_in(rs, true),
-            stand_in(rs, false),
-            stand_in(rs, false),
-            stand_in(rs, true),
-            stand_in(rs, true),
-            stand_in(rs, false),
-            stand_in(rs, true),
-            stand_in(rs, true),
-            stand_in(rs, true),
-            stand_in(rs, true),
-            stand_in(rs, false),
-            stand_in(rs, false),
-            stand_in(rs, false),
-            stand_in(rs, false),
-            white(rs),
-        ],
-        // Replaced right below; wgpu needs a real group to start from.
-        bind_group: rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &rs
-                .device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: None,
-                    entries: &[],
-                }),
-            entries: &[],
+        // sRGB: albedo, emissive, sky, the tiles' albedos; the rest linear data.
+        textures: std::array::from_fn(|k| match k {
+            13 => white(rs),
+            _ => stand_in(rs, matches!(k, 0 | 2 | SKY | 5..=8)),
         }),
+        bind_group: empty,
         post: PostGpu::new(rs, COLOR_SRGB),
     };
-    gpu.bind_group = bind_group(rs, &gpu);
+    gpu.bind_group = bind_group(rs, &gpu, &gpu.uniforms);
+    gpu.mirror_group = bind_group(rs, &gpu, &gpu.mirror_uniforms);
     gpu
 }
 
@@ -4076,7 +4992,7 @@ mod tests {
             base: [50.0, 56.0, 100.0],
             width_m: 10.0,
         };
-        let (v, i) = falls_mesh(std::slice::from_ref(&f), [100.0, 100.0]);
+        let (v, i) = falls_mesh(std::slice::from_ref(&f), [100.0, 100.0], false);
         assert_eq!(
             v.len(),
             2 * 22 + 17,
@@ -4108,7 +5024,7 @@ mod tests {
             base: [50.0, 59.5, 100.0],
             ..f
         };
-        let (v, _) = falls_mesh(&[sheer], [100.0, 100.0]);
+        let (v, _) = falls_mesh(&[sheer], [100.0, 100.0], false);
         let landing = -10.0 + 1.5 * (40.0f32 / 9.81).sqrt();
         assert!((v[21].pos[2] - landing).abs() < 1e-3, "{:?}", v[21].pos);
     }

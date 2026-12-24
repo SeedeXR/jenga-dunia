@@ -80,6 +80,11 @@
       "type": "boolean",
       "default": false
     },
+    "effects": {
+      "description": "Carry the look's effects (`effects.export` into the same folder): `effects.json` and its\nmaps, which the engine's import script rebuilds as editable lights, materials and\nparticle systems. The whole world's, not one set per tile.",
+      "type": "boolean",
+      "default": false
+    },
     "roads": {
       "description": "Carry the project's roads: every placed spline (`jd.terrain.spline@1`) as a ribbon\ndraped on the final terrain, `roads.fbx` (Unity) / `roads.glb` (Unreal) in the terrain\nframe, with `roads.json` (the lines, their widths and a probe point).",
       "type": "boolean",

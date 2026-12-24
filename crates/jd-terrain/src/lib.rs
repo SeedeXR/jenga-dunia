@@ -22,6 +22,7 @@ pub mod export;
 pub mod falls;
 pub mod fbx;
 pub mod flow;
+pub mod fx;
 pub mod glacier;
 pub mod heightfield;
 pub mod import;
@@ -56,6 +57,7 @@ pub use wetland::{
 };
 pub mod stamp;
 pub mod strata;
+pub mod wind;
 pub mod yardang;
 
 pub use aeolian::{AeolianParams, aeolian_transport, aeolian_transport_with};
@@ -144,4 +146,5 @@ pub use stamp::{
 };
 pub use strata::{StrataParams, strata_hardness};
 pub use water::{FallSheet, FlowMap, MANNING_N, fall_sheets, flow_map, water_surface};
+pub use wind::terrain_wind;
 pub use yardang::{YardangParams, wind_abrasion};

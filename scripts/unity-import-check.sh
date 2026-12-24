@@ -38,7 +38,9 @@ if [ "$MODE" != fbx ] && [ -n "${DIR:-}" ] && [ -f "$DIR/nav.json" ] && ! grep -
 fi
 rm -rf "$PROJ/Assets/JengaDunia"
 mkdir -p "$PROJ/Assets/Editor"
-cp "$ROOT/integrations/unity/Editor/JengaDuniaImport.cs" "$PROJ/Assets/Editor/"
+cp "$ROOT"/integrations/unity/Editor/*.cs "$PROJ/Assets/Editor/"
+rm -rf "$PROJ/Assets/JengaDuniaRuntime"; mkdir -p "$PROJ/Assets/JengaDuniaRuntime"
+cp -R "$ROOT/integrations/unity/Runtime" "$ROOT/integrations/unity/Shaders" "$PROJ/Assets/JengaDuniaRuntime/"
 rm -f "$PROJ/Assets/Editor/JengaDuniaMimea.cs"
 if [ "$MODE" = mimea ]; then cp "$ROOT/plugins/mimea/unity/Editor/JengaDuniaMimea.cs" "$PROJ/Assets/Editor/"; fi  # the Mimea plugin's add-on
 rm -rf "$PROJ/Assets/Mimea" "$PROJ/Assets/JDMimea"
@@ -68,7 +70,10 @@ elif [ "$MODE" = fbx ]; then
   CODE=$?; REPORT="$FBX.jd-unity-import.json"
 else
   rm -f "$DIR/jd-unity-import.json"
-  "$UNITY" -batchmode -nographics -quit -logFile "$LOG" -projectPath "$PROJ" -executeMethod JengaDunia.Import.Run -jdDir "$DIR" ${EXTENT:+-jdExtent "$EXTENT"} ${URP:+-jdUrp 1}
+  # Effects need the GPU: their shaders compile and a picture of them is taken (jd-unity-effects.png).
+  SHOT=""; [ -f "$DIR/effects.json" ] && SHOT="$DIR/jd-unity-effects.png"
+  # shellcheck disable=SC2046
+  "$UNITY" -batchmode $([ -n "$SHOT" ] || echo -nographics) -quit -logFile "$LOG" -projectPath "$PROJ" -executeMethod JengaDunia.Import.Run -jdDir "$DIR" ${EXTENT:+-jdExtent "$EXTENT"} ${URP:+-jdUrp 1} ${SHOT:+-jdShot "$SHOT"}
   CODE=$?; REPORT="$DIR/jd-unity-import.json"
 fi
 set -e

@@ -179,6 +179,265 @@ export type DiagEnvResult = {
   "tools": ToolStatus[];
 };
 
+export type LightFx = {
+  /** Sun shadows: 0 off, 1 full. Soft by distance (PCSS): sharp where they touch, wider the further the edge that casts them */
+  "shadows"?: number;
+  /** The sun disc's width; the real sun is 0.53°. Larger softens every shadow, as haze does */
+  "sun_angle_deg"?: number;
+  /** Darken the sky's light where terrain hides the sky: gorges, hollows, the foot of cliffs */
+  "ao"?: number;
+  /** How far away terrain still hides the sky */
+  "ao_reach_m"?: number;
+  /** Sunlight scattered by haze on its way to the eye: shafts through valleys, the glow around the sun */
+  "volumetric"?: number;
+  /** The haze thins to about a third at this height above the lowest ground */
+  "volumetric_height_m"?: number;
+  /** How strongly haze scatters forwards (Henyey–Greenstein g): 0 even, 0.7 haze, 0.9 fog */
+  "volumetric_anisotropy"?: number;
+  /** Glow around the brightest parts: sun glints, molten lava */
+  "bloom"?: number;
+  /** Brightness above which a pixel blooms */
+  "bloom_threshold"?: number;
+  /** Tone-mapping exposure */
+  "exposure"?: number;
+  /** Darken the frame's corners */
+  "vignette"?: number;
+};
+
+export type SurfaceFx = {
+  /** Depth of the detail tiles' own relief, from their height maps (parallax occlusion in Studio, displacement in the engines) */
+  "parallax_m"?: number;
+  /** Height of the fine noise relief added between the terrain's samples; steep ground gets more, flat ground and shorelines less */
+  "noise_m"?: number;
+  /** Width of the largest noise bumps */
+  "noise_size_m"?: number;
+  /** Light passing into the ground and out again: soft shading across the sun's edge and a glow through thin crests — snow, ice, dry sand */
+  "subsurface"?: number;
+};
+
+export type WaterFx = {
+  /** Mirror the land and sky in the sea and lakes (planar reflection), stronger at grazing angles (Fresnel) */
+  "reflection"?: number;
+  /** How far waves bend the reflection */
+  "ripple"?: number;
+  /** Water running down the falls and along the rivers by their flow maps; 1 = real speed */
+  "flow"?: number;
+  /** How ragged the falling sheet is: its alpha map opens holes that grow towards the foot */
+  "breakup"?: number;
+  /** Mist hanging at the foot of the falls and drifting with the wind */
+  "mist"?: number;
+  /** How high the mist climbs, as a share of the fall's height */
+  "mist_rise"?: number;
+  /** Drops thrown out where the falls strike their pools */
+  "spray"?: number;
+  /** Waves bursting on rocks and cliffs: a burst each wave period where deep water meets land */
+  "surf"?: number;
+  /** How high a burst goes, in wave heights; 2 is a wave thrown straight back by a wall */
+  "surf_height"?: number;
+};
+
+export type LavaFx = {
+  /** Molten lava creeping down its flow map; 1 = the speed its thickness, slope and viscosity give */
+  "flow"?: number;
+  /** Bubbles swelling and bursting where the lava is hottest */
+  "boil"?: number;
+  /** Width of the bubbles */
+  "bubble_m"?: number;
+  /** How much dark crust floats on the melt; it closes over as the lava cools */
+  "crust"?: number;
+  /** Brightness of the light the lava gives off */
+  "glow"?: number;
+  /** Temperature of the hottest melt: its colour is a glowing body's, redder and dimmer as it cools */
+  "temperature_k"?: number;
+};
+
+export type DustFx = {
+  /** Sand streaming low over dry ground wherever the wind is strong enough to move it */
+  "sand"?: number;
+  /** Fine dust lifted by the same wind and carried off */
+  "dust"?: number;
+  /** A dust storm: fills the air with dust, dimming and colouring the light */
+  "storm"?: number;
+  /** Wind for the sand and dust, as a multiple of the world's wind */
+  "gust"?: number;
+  /** Dust left lying after the wind drops: thickest on flat, sheltered ground, none on steep or windswept faces */
+  "settle"?: number;
+  /** Sand grain diameter: finer grains move in less wind (easiest near 90 µm) */
+  "grain_um"?: number;
+  /** Dust grain diameter: under 20 µm stays up for hours, larger falls out sooner */
+  "dust_um"?: number;
+  /** Aerodynamic roughness of the ground: a smooth playa 0.1, sand 1, stony ground 10; rougher ground slows the wind at the surface */
+  "roughness_mm"?: number;
+  /** At most this many emitters of each kind, the strongest places first */
+  "emitters"?: number;
+};
+
+export type SmokeFx = {
+  /** Smoke rising from every lava vent */
+  "amount"?: number;
+  /** Ash and gas erupted each second; it sets how high the column climbs (1 000 kg/s: 1.6 km) */
+  "ash_kg_s"?: number;
+  /** How fast the smoke climbs at the vent */
+  "rise_mps"?: number;
+  /** White steam (0) to dark ash (1) */
+  "darkness"?: number;
+};
+
+export type Tints = {
+  /** Blowing and settled dust, and the storm's air. */
+  "dust"?: [number, number, number];
+  /** Blowing sand. */
+  "sand"?: [number, number, number];
+  /** Light scattered inside the ground. */
+  "subsurface"?: [number, number, number];
+};
+
+export type Effects = {
+  /** Shadows, occlusion, haze, bloom, exposure. */
+  "light"?: LightFx;
+  /** Displacement and subsurface scattering. */
+  "surface"?: SurfaceFx;
+  /** Reflections, flow, mist, spray, surf. */
+  "water"?: WaterFx;
+  /** Lava. */
+  "lava"?: LavaFx;
+  /** Sand and dust. */
+  "dust"?: DustFx;
+  /** Smoke. */
+  "smoke"?: SmokeFx;
+  /** Colours. */
+  "tints"?: Tints;
+  /** A 0..1 layer saying where loose sand and dust lie (unset: all dry, gentle ground). */
+  "sand_layer"?: string | null;
+};
+
+export type EffectsExportRequest = {
+  /** Output folder; relative paths resolve against the project's `exports/`. Beside a
+`terrain.export_profile` export, that engine's import script picks the effects up. */
+  "dir": string;
+  /** Settings to export (unset: the project's look). */
+  "effects"?: Effects | null;
+  /** The terrain layer the effects stand on. */
+  "layer"?: string;
+};
+
+export type EffectsExportResult = {
+  /** The folder. */
+  "dir": string;
+  /** Files written there: `effects.json` and the maps it names. */
+  "files": string[];
+  /** Emitters listed. */
+  "emitters": number;
+};
+
+export type EffectsFieldsRequest = Record<string, unknown>;
+
+export type Field = {
+  /** `light`, `surface`, `water`, `lava`, `dust` or `smoke`. */
+  "group": string;
+  /** The property's name in its group. */
+  "key": string;
+  /** Its label. */
+  "label": string;
+  /** Its unit (empty: a plain factor). */
+  "unit": string;
+  /** Smallest value. */
+  "min": number;
+  /** Largest value. */
+  "max": number;
+  /** Slider step. */
+  "step": number;
+  /** Default. */
+  "default": number;
+  /** What it does. */
+  "help": string;
+};
+
+export type EffectsPreset = {
+  /** Its name. */
+  "name": string;
+  /** What it looks like. */
+  "help": string;
+  /** Its settings, for `project.set_look { effects }`. */
+  "effects": Effects;
+};
+
+export type EffectsFieldsResult = {
+  /** Every property: group, key, label, unit, range, step, default, help. */
+  "fields": Field[];
+  /** Looks to start from. */
+  "presets": EffectsPreset[];
+};
+
+export type EffectsPlanRequest = {
+  /** Settings to plan with (unset: the project's look). */
+  "effects"?: Effects | null;
+  /** The terrain layer the effects stand on. */
+  "layer"?: string;
+  /** Downsample factor exponent the graph is evaluated at (0 = full). */
+  "lod"?: number;
+};
+
+export type EmitterKind = "mist" | "spray" | "surf" | "sand" | "dust" | "smoke";
+
+export type Emitter = {
+  /** What it gives off. */
+  "kind": EmitterKind;
+  /** The box's centre: u east, v north from the south-west corner, z height (metres). */
+  "at": [number, number, number];
+  /** The box: across the heading, along it, and up (metres). */
+  "box_m": [number, number, number];
+  /** Where particles head, degrees clockwise from north. */
+  "heading_deg": number;
+  /** Launch angle above the horizontal, degrees. */
+  "elevation_deg": number;
+  /** Half-angle of the launch cone, degrees. */
+  "spread_deg": number;
+  /** Launch speed, slowest and fastest (m/s). */
+  "speed_mps": [number, number];
+  /** Particles a second (averaged over the bursts). */
+  "rate_per_s": number;
+  /** Seconds between bursts (0: steady). */
+  "burst_s": number;
+  /** Seconds a particle lives. */
+  "life_s": number;
+  /** Sprite radius at birth and death (metres). */
+  "radius_m": [number, number];
+  /** Share of gravity felt (1 a falling drop, 0 floats, below 0 rises). */
+  "gravity": number;
+  /** How quickly the air takes the particle to the wind's velocity (1/s). */
+  "drag_per_s": number;
+  /** The wind there: east and north (m/s). */
+  "wind_mps": [number, number];
+  /** Colour, linear RGB. */
+  "color": [number, number, number];
+  /** Opacity of one sprite at its densest. */
+  "opacity": number;
+};
+
+export type EffectsPlanResult = {
+  /** Mist, spray, surf, sand, dust and smoke emitters (metres from the south-west corner). */
+  "emitters": Emitter[];
+  /** 8-bit grey PNG, row 0 south: 0 open sky .. 255 hidden (empty while ambient occlusion is off). */
+  "occlusion_png_base64": string;
+  /** 8-bit grey PNG, row 0 south: where dust settles (empty while none does). */
+  "dust_png_base64": string;
+  /** The lava's flow map, row 0 south: R, G east and north velocity as 0.5 + 0.5·v / max speed,
+B heat, A lava (empty without lava, or while it neither flows nor boils). */
+  "lava_png_base64": string;
+  /** The speed R and G are scaled by, m/s. */
+  "lava_max_speed_mps": number;
+  /** The rivers' and lakes' flow map, row 0 south, encoded like the lava's with B depth (empty
+without water, or while `water.flow` is 0). */
+  "water_png_base64": string;
+  /** The speed its R and G are scaled by, m/s. */
+  "water_max_speed_mps": number;
+  /** The melt's colour at heat 0, 1/3, 2/3 and 1 (linear RGB, luminance 1 at 1 400 K). */
+  "lava_colors": [[number, number, number], [number, number, number], [number, number, number], [number, number, number]];
+  /** Haze a storm adds, per metre. */
+  "storm_extinction": number;
+};
+
 export type FbxSdkCheckRequest = {
   /** The FBX file (absolute, or relative to the project's `exports/`). */
   "path": string;
@@ -1409,6 +1668,9 @@ export type Look = {
   "scatter"?: ScatterLook | null;
   /** Viewport sun and sky. */
   "sun"?: SunLook | null;
+  /** Light, surface, water, lava, dust and smoke effects (unset: none), drawn by Studio and
+written by `effects.export` for the engines. */
+  "effects"?: Effects | null;
 };
 
 export type ProjectCloseResult = {
@@ -1591,6 +1853,8 @@ export type ProjectSetLookRequest = {
   "scatter"?: ScatterLook | null;
   /** Sun and sky. */
   "sun"?: SunLook | null;
+  /** Effects (`effects.fields` lists every property). */
+  "effects"?: Effects | null;
 };
 
 export type ProjectSetLookResult = {
@@ -1998,6 +2262,10 @@ on the terrain plus each waterfall's sheet, as `water.fbx` (Unity) / `water.glb`
 (Unreal) in the terrain frame, and `water.json` listing the file, its bounds, the falls
 and a probe point. */
   "water"?: boolean;
+  /** Carry the look's effects (`effects.export` into the same folder): `effects.json` and its
+maps, which the engine's import script rebuilds as editable lights, materials and
+particle systems. The whole world's, not one set per tile. */
+  "effects"?: boolean;
   /** Carry the project's roads: every placed spline (`jd.terrain.spline@1`) as a ribbon
 draped on the final terrain, `roads.fbx` (Unity) / `roads.glb` (Unreal) in the terrain
 frame, with `roads.json` (the lines, their widths and a probe point). */
@@ -2564,6 +2832,8 @@ export type DetailOut = {
   "albedo_png_base64": string;
   /** The tangent-space normal tile (PNG, base64). */
   "normal_png_base64": string;
+  /** The tile's relief, 8-bit grey (PNG, base64; 128 = the mean surface): parallax displacement. */
+  "height_png_base64"?: string;
   /** The layer's anti-tiling settings. */
   "tiling": Tiling;
 };
@@ -3798,6 +4068,12 @@ export interface JdOps {
   "diag.crash_report": { request: DiagCrashReportRequest; result: DiagCrashReportResult };
   /** Report host environment and detected tools */
   "diag.env": { request: DiagEnvRequest; result: DiagEnvResult };
+  /** Write the look's effects for the engines: effects.json (every property with its unit, range and help, the sun, the haze, the emitters, SI units) and the occlusion, settled-dust, lava and river maps it names — the Blender, Maya, Unity and Unreal importers rebuild them as native objects whose properties stay editable */
+  "effects.export": { request: EffectsExportRequest; result: EffectsExportResult };
+  /** Every effects property (light, surface, water, lava, dust, smoke): label, unit, range, step, default and what it does, and presets to start from (clear day, waterfall, stormy coast, desert wind, dust storm, after the storm, eruption) — set them with project.set_look { effects } */
+  "effects.fields": { request: EffectsFieldsRequest; result: EffectsFieldsResult };
+  /** Where the look's effects happen in the evaluated world: mist and spray emitters at the falls, surf where deep water meets land, sand and dust where the wind passes the threshold that lifts them, smoke over lava vents; plus the sky-occlusion, settled-dust and lava-flow maps they need — what Studio draws and effects.export hands to the engines */
+  "effects.plan": { request: EffectsPlanRequest; result: EffectsPlanResult };
   /** Read an FBX file through the Autodesk FBX SDK (when this build carries it) and report what the SDK sees: version, meshes, control points, polygons and triangles, bounds, units, up axis, normals, UVs, material and texture — the reference view of our own FBX writer */
   "fbx.sdk_check": { request: FbxSdkCheckRequest; result: FbxSdkCheckResult };
   /** The project's consolidated data-source notices (what every export's ATTRIBUTION.txt carries) */

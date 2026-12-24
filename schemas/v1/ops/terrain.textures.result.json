@@ -98,6 +98,11 @@
           "description": "The tangent-space normal tile (PNG, base64).",
           "type": "string"
         },
+        "height_png_base64": {
+          "description": "The tile's relief, 8-bit grey (PNG, base64; 128 = the mean surface): parallax displacement.",
+          "type": "string",
+          "default": ""
+        },
         "tiling": {
           "description": "The layer's anti-tiling settings.",
           "$ref": "#/$defs/Tiling"

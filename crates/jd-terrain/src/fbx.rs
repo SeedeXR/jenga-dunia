@@ -624,8 +624,11 @@ pub fn export_fbx_with_holes(
 
     let png = if texture {
         let [min_h, max_h] = mesh.height_range;
-        let sample = |gx: u32, gz: u32| mesh.positions[((gz * gw + gx) * 3 + 1) as usize];
-        let normal_y = |gx: u32, gz: u32| mesh.normals[((gz * gw + gx) * 3 + 1) as usize];
+        // FBX's V = 0 is the image's bottom row (glTF's is its top), and the mesh's V = 0 is south:
+        // the picture's first row is north.
+        let at = |gx: u32, gz: u32| (((gh - 1 - gz) * gw + gx) * 3 + 1) as usize;
+        let sample = |gx: u32, gz: u32| mesh.positions[at(gx, gz)];
+        let normal_y = |gx: u32, gz: u32| mesh.normals[at(gx, gz)];
         let png = bake_albedo(
             &sample,
             &normal_y,
@@ -672,6 +675,35 @@ pub fn export_fbx_with_holes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// High ground in the north is bright: the embedded picture's top rows, as FBX's V runs.
+    #[test]
+    fn the_embedded_albedo_has_its_first_row_north() {
+        let mut h = crate::Heightfield::new(32, 32, 32, 0).expect("hf");
+        h.fill_with(|_, y| y as f32);
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join("t.fbx");
+        export_fbx(&h, [32.0, 32.0], &path, 1, true).expect("fbx");
+        let bytes = std::fs::read(&path).expect("read");
+        let at = bytes
+            .windows(4)
+            .position(|w| w == b"\x89PNG")
+            .expect("an embedded PNG");
+        let img = image::load_from_memory(&bytes[at..])
+            .expect("decodes")
+            .to_luma8();
+        let row = |y| {
+            (0..img.width())
+                .map(|x| u64::from(img.get_pixel(x, y)[0]))
+                .sum::<u64>()
+        };
+        assert!(row(1) > row(img.height() - 2), "north first");
+        let mesh = GridMesh::build(&h, [32.0, 32.0], 1).expect("mesh");
+        assert!(
+            mesh.positions[2] > 0.0 && mesh.uvs[1] == 0.0,
+            "V = 0 is south"
+        );
+    }
 
     #[test]
     fn a_read_fbx_becomes_an_instanceable_mesh_with_unit_normals() {

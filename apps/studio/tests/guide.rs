@@ -1494,3 +1494,39 @@ fn guide_water() {
     settle(&mut h, |a| a.viewport.overlay_on());
     shot(&mut h, "desktop-wetland-mask", &[Callout("colour", "")]);
 }
+
+/// The Effects card on the world the engine checks use (`scripts/effects-world.sh`): sea, falls,
+/// lava, wind and every effect on. Needs `cargo build -p jd-cli`.
+#[test]
+#[ignore = "writes documentation figures"]
+fn guide_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = std::process::Command::new("bash")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/effects-world.sh"
+        ))
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let server = Server::bind(jd_plugins::registry(), Context::default()).expect("bind");
+    ok(
+        &server,
+        "project.open",
+        json!({ "path": dir.path().join("World.jdproj") }),
+    );
+    let mut h = studio(Arc::new(server));
+    // A still clock, so that the window comes to rest.
+    h.state_mut().viewport.at_seconds = Some(8.0);
+    settle(&mut h, |a| {
+        a.viewport.info().is_some()
+            && a.viewport.maps_px().is_some()
+            && a.viewport.particle_count() > 0
+    });
+    frame(&mut h, 1.15, 1.2);
+    show(&mut h, "Show");
+    settle(&mut h, |_| true);
+    // Its rows are too close for numbered callouts; their labels say it.
+    shot(&mut h, "desktop-effects", &[]);
+}

@@ -31,3 +31,12 @@ BRIDGE OK {"region_vertices_on_terrain": 4225, "terrain": "JD Bridge terrain", "
 Run on Blender 5.2.0 LTS (macOS). The mesh spans 2 040 m because vertices sit at cell centres ((256 − 1)/256 × 2 048); every one of the 1 024 candidates (64 m grid) was kept because the mask layer (`height`, clamped to 0..1) is ≥ 1 everywhere; a vertical ray from each of 25 sampled instances hits the terrain within 0.71 m of the instance base. A second import of the region 512..1 024 m brings in 65 × 65 vertices (its 64 cells and the neighbours' first row and column, so regions side by side meet), every one of them a vertex of the whole terrain (same world position to the centimetre); a third, with the pivot at its centre, has mesh data centred on its origin and lands on the same ground to a millimetre; the test removes both before the render. The test also adds a cave and `+ rivers`: the cave's mesh comes in under the terrain, which is open over its mouth, and the deepest river water's surface (`water.json`'s probe) is a vertex of the imported water mesh. The picture above is that test's render with the proxies scaled ×8 (1 m is sub-pixel on a 2 km world).
 
 `blender --command extension validate integrations/blender/jenga_dunia_bridge` passes (`Success parsing TOML`). CI does not run Blender; run the test locally after changing the bridge or the exporters.
+
+## Effects
+
+Checked with Blender 5.3 and 4.2. With **Effects** on (the default), a project whose look has effects brings them in as native objects driven by the `JD Effects` empty; see [effects.md](effects.md). The check, on a world with every effect on:
+
+```
+$ scripts/effects-world.sh /tmp/fx
+$ blender -b --python-exit-code 1 --python integrations/blender/test_effects.py -- target/debug/jd /tmp/fx/World.jdproj effects.png
+```

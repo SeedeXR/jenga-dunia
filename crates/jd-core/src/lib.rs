@@ -6,6 +6,7 @@
 //! Domain services live here; adapters only marshal.
 
 pub mod diag;
+pub mod effects;
 pub mod envelope;
 pub mod fbxcheck;
 pub mod geo;

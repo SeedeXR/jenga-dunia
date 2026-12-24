@@ -3,6 +3,7 @@
 # report. Usage: scripts/unreal-import-check.sh <unreal profile dir>
 #        scripts/unreal-import-check.sh --mesh <terrain.glb|terrain.fbx>
 #        scripts/unreal-import-check.sh --mimea <plants.json>   (the Mimea plugin's add-on; MIMEA_UNREAL = Mimea's integrations/unreal)
+#        scripts/unreal-import-check.sh --effects <unreal profile dir> [terrain.glb]   (effects.json: jd_effects.py, and a picture)
 # Needs an Unreal Engine 5 install (UNREAL env = the UnrealEditor-Cmd binary, else the newest under
 # /Users/Shared/Epic Games). The scratch project is a Blueprint-only .uproject written here with
 # the engine's default plugins off (DisableEnginePluginsByDefault: only Python + Interchange load,
@@ -16,6 +17,7 @@ set -euo pipefail
 MODE=profile
 if [ "${1:-}" = "--mesh" ]; then MODE=mesh; MESH="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2
 elif [ "${1:-}" = "--mimea" ]; then MODE=mimea; MESH="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2
+elif [ "${1:-}" = "--effects" ]; then MODE=effects; DIR="$(cd "$2" && pwd)"; TERRAIN="${3:+$(cd "$(dirname "$3")" && pwd)/$(basename "$3")}"
 else DIR="$(cd "$1" && pwd)"; fi
 UNREAL="${UNREAL:-$(ls -d "/Users/Shared/Epic Games"/UE_*/Engine/Binaries/Mac/UnrealEditor-Cmd 2>/dev/null | sort -V | tail -1)}"
 [ -x "$UNREAL" ] || { echo "no Unreal editor found (set UNREAL)"; exit 2; }
@@ -34,6 +36,11 @@ if [ "$MODE" = mimea ]; then
   # A real RHI: Mimea compiles its flow materials as it imports.
   REPORT="$MESH.jd-unreal-mimea.json"; rm -f "$REPORT"
   JD_MIMEA="$MESH" JD_MIMEA_VERIFY=1 JD_OUT="$REPORT" /usr/bin/time -l "$UNREAL" "$PROJ/UnrealJD.uproject" -ExecutePythonScript="$ROOT/plugins/mimea/unreal/jd_mimea.py" -unattended -nop4 -nosplash -RenderOffscreen -stdout > "$LOG" 2>&1
+elif [ "$MODE" = effects ]; then
+  # A real RHI: the materials compile and the scene is drawn (jd-unreal-effects.png). -ExecCmds, not
+  # -ExecutePythonScript, which quits as the script returns: the picture needs some frames; the script quits.
+  REPORT="$DIR/jd-unreal-effects.json"; rm -f "$REPORT" "$DIR/jd-unreal-effects.png"
+  JD_EFFECTS_CHECK=1 UE_PYTHONPATH="$ROOT/integrations/unreal" JD_PROFILE="$DIR" JD_TERRAIN="$TERRAIN" JD_OUT="$REPORT" "$UNREAL" "$PROJ/UnrealJD.uproject" -ExecCmds="py import jd_effects" -unattended -nop4 -nosplash -RenderOffscreen -stdout > "$LOG" 2>&1
 elif [ "$MODE" = mesh ]; then
   REPORT="$MESH.jd-unreal-import.json"; rm -f "$REPORT"
   JD_MESH="$MESH" JD_OUT="$REPORT" "$UNREAL" "$PROJ/UnrealJD.uproject" -ExecutePythonScript="$ROOT/integrations/unreal/jd_import_check.py" -unattended -nop4 -nosplash -NullRHI -stdout > "$LOG" 2>&1

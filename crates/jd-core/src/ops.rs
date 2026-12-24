@@ -668,6 +668,9 @@ pub mod builtin {
         /// Sun and sky.
         #[serde(default)]
         pub sun: Option<crate::project::SunLook>,
+        /// Effects (`effects.fields` lists every property).
+        #[serde(default)]
+        pub effects: Option<jd_terrain::fx::Effects>,
     }
 
     /// `project.import_asset` params.
@@ -771,6 +774,9 @@ pub mod builtin {
                 if let Some(su) = args.sun {
                     look.sun = Some(su);
                 }
+                if let Some(fx) = args.effects {
+                    look.effects = Some(fx);
+                }
                 look.validate().map_err(|e| JdError::invalid("params", e))
             }
             "project.set_settings" => {
@@ -843,6 +849,10 @@ pub mod builtin {
                 }
                 if let Some(su) = args.sun {
                     p.scene.look.sun = Some(su);
+                }
+                if let Some(fx) = args.effects {
+                    // The defaults are no effects at all: nothing to save.
+                    p.scene.look.effects = (fx != Default::default()).then_some(fx);
                 }
                 Ok(())
             }
@@ -1148,6 +1158,7 @@ pub mod builtin {
         );
         terrain::register_all(r);
         graph::register_all(r);
+        crate::effects::register_all(r);
         crate::geo::register(r);
         crate::fbxcheck::register(r);
     }
@@ -1305,6 +1316,22 @@ pub mod graph {
         pub falls: Vec<FallInfo>,
     }
 
+    /// Every node's outputs for `graph` at `lod`, through the cache of the project at `root` — the
+    /// one the graph was read from, whatever is open by now.
+    pub(crate) fn evaluate_at(
+        ctx: &Context,
+        root: &Path,
+        graph: &Graph,
+        world: &WorldSettings,
+        lod: u8,
+    ) -> JdResult<jd_graph::eval::Outputs> {
+        let tiered = cache_for(ctx, root);
+        Ok(Evaluator::new(registry(), &tiered)
+            .with_layers(ctx.layer_loader(root))
+            .evaluate_with(graph, world, lod, Some(&root.join("assets")))?
+            .0)
+    }
+
     /// The waterfalls of `id` (or of every waterfalls node) found on their evaluated inputs.
     pub(crate) fn build_falls(
         ctx: &Context,
@@ -1342,10 +1369,7 @@ pub mod graph {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let tiered = cache_for(ctx, &root);
-        let (outputs, _) = Evaluator::new(registry(), &tiered)
-            .with_layers(ctx.layer_loader(&root))
-            .evaluate_with(&graph, &world, lod, Some(&root.join("assets")))?;
+        let outputs = evaluate_at(ctx, &root, &graph, &world, lod)?;
         let mut falls = Vec::new();
         for id in ids {
             let input = |port: &str| {
@@ -6603,6 +6627,11 @@ pub mod terrain {
         /// and a probe point.
         #[serde(default)]
         pub water: bool,
+        /// Carry the look's effects (`effects.export` into the same folder): `effects.json` and its
+        /// maps, which the engine's import script rebuilds as editable lights, materials and
+        /// particle systems. The whole world's, not one set per tile.
+        #[serde(default)]
+        pub effects: bool,
         /// Carry the project's roads: every placed spline (`jd.terrain.spline@1`) as a ribbon
         /// draped on the final terrain, `roads.fbx` (Unity) / `roads.glb` (Unreal) in the terrain
         /// frame, with `roads.json` (the lines, their widths and a probe point).
@@ -7578,6 +7607,9 @@ pub mod terrain {
         pub albedo_png_base64: String,
         /// The tangent-space normal tile (PNG, base64).
         pub normal_png_base64: String,
+        /// The tile's relief, 8-bit grey (PNG, base64; 128 = the mean surface): parallax displacement.
+        #[serde(default)]
+        pub height_png_base64: String,
         /// The layer's anti-tiling settings.
         pub tiling: jd_terrain::Tiling,
     }
@@ -8108,7 +8140,7 @@ pub mod terrain {
                             normal_png_base64: b64(&maps.normal),
                             roughness_png_base64: b64(&maps.roughness),
                             emissive_png_base64: maps.emissive.as_deref().map(b64),
-                            details: maps.details.iter().map(|(k, t)| DetailOut { layer: *k, mask: p.materials[*k].mask.clone(), tile_m: t.tile_m, px: t.px, albedo_png_base64: b64(&t.albedo), normal_png_base64: b64(&t.normal), tiling: p.materials[*k].tiling }).collect(),
+                            details: maps.details.iter().map(|(k, t)| DetailOut { layer: *k, mask: p.materials[*k].mask.clone(), tile_m: t.tile_m, px: t.px, albedo_png_base64: b64(&t.albedo), normal_png_base64: b64(&t.normal), height_png_base64: b64(&t.height), tiling: p.materials[*k].tiling }).collect(),
                             detail_weights_png_base64: maps.detail_weights.as_deref().map(b64).unwrap_or_default(),
                             multiply_png_base64: maps.multiply.as_deref().map(b64).unwrap_or_default(),
                         },
@@ -8575,7 +8607,7 @@ pub mod terrain {
                 // back. Only what our sidecars name goes (a hand-made `water.glb` without our
                 // `water.json` stays); this export writes its own after.
                 let mut stale: Vec<std::path::PathBuf> = Vec::new();
-                for (sidecar, also) in [("roads.json", &["roads.fbx", "roads.glb"][..]), ("cliffs.json", &["cliffs.fbx", "cliffs.glb"]), ("water.json", &["water.fbx", "water.glb", "water_flow.png"]), ("caves.json", &[])] {
+                for (sidecar, also) in [("roads.json", &["roads.fbx", "roads.glb"][..]), ("cliffs.json", &["cliffs.fbx", "cliffs.glb"]), ("water.json", &["water.fbx", "water.glb", "water_flow.png"]), ("caves.json", &[]), ("effects.json", &["effects_occlusion.png", "effects_dust.png", "effects_lava.png", "effects_river.png"])] {
                     let Ok(bytes) = std::fs::read(dir.join(sidecar)) else { continue };
                     stale.push(dir.join(sidecar));
                     stale.extend(also.iter().map(|f| dir.join(f)));
@@ -8717,7 +8749,12 @@ pub mod terrain {
                     }
                     report.notes.push(format!("navigation: {count} blocked box(es) in nav.json (water, holes, painted; one file per tile when tiled); the engine's own navmesh judges slope — {}° here", nav.max_slope_deg));
                 }
-                let warnings = report.notes.iter().map(|n| Warning::new("W_ENGINE_SIZE", n.clone())).collect();
+                let mut warnings: Vec<Warning> = report.notes.iter().map(|n| Warning::new("W_ENGINE_SIZE", n.clone())).collect();
+                if p.effects {
+                    let (made, idle) = crate::effects::export(ctx, &dir, None, &p.layer)?;
+                    report.files.extend(made.files);
+                    warnings.extend(idle);
+                }
                 ctx.with_project(|proj| crate::geo::write_attribution_txt(proj, &dir).map(|_| ()))?;
                 Ok((report, warnings))
             },

@@ -1,6 +1,6 @@
 # ADR-0009 — Out-of-process plugins for licence and crash isolation
 
-Status: Accepted · 2026-10-19
+Status: Accepted · 2026-10-19 · superseded by ADR-0018 for plugins that extend Jenga Dunia itself
 
 ## Context
 Brief §16.2 requires that proprietary or licence-incompatible components (Autodesk FBX SDK, GPL Blender add-ons, MPL OpenVDB) are never silently bundled, and §15 of the plugin architecture asks for permissions. The core is MIT.

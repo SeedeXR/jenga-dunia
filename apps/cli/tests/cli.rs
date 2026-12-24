@@ -56,6 +56,46 @@ fn new_then_open_round_trip_with_json_envelopes() {
     assert_eq!(env["warnings"], Value::Null, "clean open has no warnings");
 }
 
+/// Several processes opening one project at once: each gets it or is told who holds it.
+#[test]
+fn openers_at_the_same_moment_get_the_project_or_a_lock_error() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let proj = dir.path().join("Shared.jdproj");
+    assert!(
+        jd().arg("new")
+            .arg(&proj)
+            .output()
+            .expect("run")
+            .status
+            .success()
+    );
+    for _ in 0..5 {
+        let openers: Vec<_> = (0..6)
+            .map(|_| {
+                let proj = proj.clone();
+                std::thread::spawn(move || {
+                    let out = jd()
+                        .args(["--json", "open"])
+                        .arg(&proj)
+                        .output()
+                        .expect("run");
+                    last_json_line(&out.stdout)
+                })
+            })
+            .collect();
+        let mut opened = 0;
+        for o in openers {
+            let env = o.join().expect("thread");
+            if env["status"] == "ok" {
+                opened += 1;
+            } else {
+                assert_eq!(env["error"]["code"], "E_PERMISSION", "{env}");
+            }
+        }
+        assert!(opened > 0, "one at least gets it");
+    }
+}
+
 #[test]
 fn op_subcommand_mutates_and_saves() {
     let dir = tempfile::tempdir().expect("tmp");

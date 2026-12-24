@@ -1,5 +1,7 @@
 # 09 — Plugin and Extension Architecture (`jd-plugins`)
 
+> What is built today is [ADR-0018](../adr/0018-built-in-plugin-crates.md): plugins are crates under `plugins/`, registered at build time. The out-of-process design below remains the plan for components that cannot be linked in.
+
 Goals: let third parties add nodes, format adapters, material translators and bridges **without** touching the core; isolate licence-incompatible components; keep agents and plugins inside explicit permission scopes.
 
 ## Extension points

@@ -30,6 +30,21 @@
     "scope": "none"
   },
   {
+    "id": "effects.export",
+    "description": "Write the look's effects for the engines: effects.json (every property with its unit, range and help, the sun, the haze, the emitters, SI units) and the occlusion, settled-dust, lava and river maps it names — the Blender, Maya, Unity and Unreal importers rebuild them as native objects whose properties stay editable",
+    "scope": "export"
+  },
+  {
+    "id": "effects.fields",
+    "description": "Every effects property (light, surface, water, lava, dust, smoke): label, unit, range, step, default and what it does, and presets to start from (clear day, waterfall, stormy coast, desert wind, dust storm, after the storm, eruption) — set them with project.set_look { effects }",
+    "scope": "none"
+  },
+  {
+    "id": "effects.plan",
+    "description": "Where the look's effects happen in the evaluated world: mist and spray emitters at the falls, surf where deep water meets land, sand and dust where the wind passes the threshold that lifts them, smoke over lava vents; plus the sky-occlusion, settled-dust and lava-flow maps they need — what Studio draws and effects.export hands to the engines",
+    "scope": "project-read"
+  },
+  {
     "id": "fbx.sdk_check",
     "description": "Read an FBX file through the Autodesk FBX SDK (when this build carries it) and report what the SDK sees: version, meshes, control points, polygons and triangles, bounds, units, up axis, normals, UVs, material and texture — the reference view of our own FBX writer",
     "scope": "project-read"

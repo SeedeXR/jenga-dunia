@@ -9,7 +9,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use jd_core::{Context, Request};
 use jd_ipc::{Client, ClientConfig, Server};
-use jd_studio::{Options, StudioApp};
+use jd_studio::{Options, StudioApp, app::Level};
 use serde_json::{Value, json};
 
 mod common;
@@ -188,6 +188,7 @@ fn detail_tiles_blend_over_the_maps_by_their_weights() {
             .collect(),
     };
     let tile = Detail {
+        height: None,
         albedo: checker,
         normal: flat(8, [128, 128, 255, 255]),
         tile_m: 64.0,
@@ -3434,6 +3435,7 @@ fn capture_for_docs() {
             exposure: 1.5,
             bloom: 0.6,
             vignette: 0.5,
+            ..Default::default()
         });
         h.run_steps(2);
         let out = out.replace(".png", "-post.png");
@@ -3519,6 +3521,11 @@ fn the_export_panel_sends_roads_cliffs_navigation_and_a_region() {
         json!({ "from": road, "from_port": "mask", "to": out, "to_port": "in" }),
     );
     op("graph.evaluate", json!({}));
+    // Effects in the look go along by themselves, as caves and water do.
+    op(
+        "project.set_look",
+        json!({ "effects": { "light": { "ao": 0.5 } } }),
+    );
     let mut h = window(server);
     settle(&mut h, |a| a.viewport.info().is_some());
     let exports = dir.path().join("Kit.jdproj/exports");
@@ -3558,6 +3565,8 @@ fn the_export_panel_sends_roads_cliffs_navigation_and_a_region() {
         "cliffs.json",
         "nav.json",
         "heightmap.r16",
+        "effects.json",
+        "effects_occlusion.png",
     ] {
         assert!(
             exports.join("unity").join(f).exists(),
@@ -3626,4 +3635,274 @@ fn the_export_panel_sends_roads_cliffs_navigation_and_a_region() {
             .log_lines()
             .any(|l| l.text.contains("four numbers u0, v0, u1, v1"))
     );
+}
+
+/// The Effects card: a preset fills the air, one property changes, the look saves both, and a
+/// second window opens with them.
+#[test]
+fn the_effects_card_sets_saves_and_draws_the_look() {
+    use eframe::egui::accesskit::Role;
+    let dir = tempfile::tempdir().unwrap();
+    let server = engine(dir.path());
+    let ok = |op: &str, p: serde_json::Value| {
+        let r = server.invoke(Request::new(op, p));
+        assert!(r.error.is_none(), "{op}: {:?}", r.error);
+        r.result.unwrap_or_default()
+    };
+    ok(
+        "project.set_settings",
+        json!({ "wind": { "azimuth_deg": 270.0, "speed_mps": 14.0 } }),
+    );
+    let mut h = window(server.clone());
+    // A still clock: `run` waits for the window to stop repainting, which moving sand never does.
+    h.state_mut().viewport.at_seconds = Some(6.0);
+    settle(&mut h, |a| a.viewport.info().is_some());
+    assert_eq!(h.state().viewport.particle_count(), 0);
+    tap(&mut h, Some(Role::ComboBox), "Look");
+    h.run();
+    h.get_by_label("Desert wind").click();
+    h.run();
+    settle(&mut h, |a| a.viewport.particle_count() > 0);
+    // One group at a time: dust's properties, by ratio where they span decades.
+    tap(&mut h, Some(Role::ComboBox), "Show");
+    h.run();
+    h.get_by_label("Dust").click();
+    h.run();
+    h.get_by_role_and_label(Role::Slider, "Gusts 1.5 × wind")
+        .scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::Slider, "Gusts 1.5 × wind")
+        .focus();
+    h.run();
+    h.key_press(eframe::egui::Key::ArrowRight);
+    h.run();
+    h.get_by_role_and_label(Role::Slider, "Gusts 1.6 × wind");
+    // 400 ms after the edit settles, the look is written.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        h.step();
+        let look = ok("project.info", json!({}))["look"]["effects"].clone();
+        if look["dust"]["gust"] == json!(1.6) {
+            assert_eq!(look["dust"]["sand"], json!(1.0));
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "never saved: {look}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    settle(&mut h, |_| true);
+    if let Ok(dir) = std::env::var("JD_OUT") {
+        render(&mut h).save(format!("{dir}/card.png")).unwrap();
+    }
+    drop(h);
+    let mut h = window(server.clone());
+    h.state_mut().viewport.at_seconds = Some(6.0);
+    settle(&mut h, |a| a.viewport.particle_count() > 0);
+    // Off again: nothing drawn, nothing left in the look.
+    tap(&mut h, Some(Role::ComboBox), "Look");
+    h.run();
+    h.get_by_label("Off").click();
+    h.run();
+    settle(&mut h, |a| a.viewport.particle_count() == 0);
+    // Set by another client while the window is open: drawn here, and kept by this window's own
+    // next look edit.
+    let other = Request::new(
+        "project.set_look",
+        json!({ "effects": { "dust": { "sand": 1.0, "gust": 2.0 } } }),
+    );
+    assert!(server.invoke(other).error.is_none());
+    settle(&mut h, |a| a.viewport.particle_count() > 0);
+    h.get_by_role_and_label(Role::Slider, "Fog 0 %").focus();
+    h.run();
+    h.key_press(eframe::egui::Key::ArrowRight);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        h.step();
+        let look = ok("project.info", json!({}))["look"].clone();
+        if look["sun"]["fog"]
+            .as_f64()
+            .is_some_and(|f| (f - 0.05).abs() < 1e-6)
+        {
+            assert_eq!(look["effects"]["dust"]["gust"], json!(2.0));
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "never saved: {look}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Every look and every property of the Effects card through the window: each one is saved as set,
+/// and the log says what was done, what had nothing to work with and what failed.
+#[test]
+fn every_effect_is_set_from_its_control_and_logged() {
+    use eframe::egui::{Key, accesskit::Role};
+    use egui_kittest::kittest::by;
+    use jd_terrain::fx::{Effects, PRESETS};
+    let dir = tempfile::tempdir().unwrap();
+    let server = engine(dir.path());
+    let saved = |server: &Server| -> Effects {
+        let r = server.invoke(Request::new("project.info", json!({})));
+        serde_json::from_value(r.result.unwrap()["look"]["effects"].clone()).unwrap_or_default()
+    };
+    let saves = |h: &mut Harness<'static, StudioApp>, want: &Effects, what: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while saved(&server) != *want {
+            assert!(
+                std::time::Instant::now() < until,
+                "{what}: saved {:?}",
+                saved(&server)
+            );
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        settle(h, |_| true);
+    };
+    let logged = |h: &Harness<'static, StudioApp>, text: &str| {
+        h.state().log_lines().any(|l| l.text.contains(text))
+    };
+    let mut h = window(server.clone());
+    h.state_mut().viewport.at_seconds = Some(6.0);
+    settle(&mut h, |a| a.viewport.info().is_some());
+
+    let title = |k: &str| {
+        let k = k.replace('_', " ");
+        k[..1].to_uppercase() + &k[1..]
+    };
+    let pick = |h: &mut Harness<'static, StudioApp>, list: &str, item: &str| {
+        tap(h, Some(Role::ComboBox), list);
+        h.run();
+        // The list may be longer than its popup.
+        h.get_all(by().label(item)).last().unwrap().scroll_to_me();
+        h.run();
+        h.get_all(by().label(item)).last().unwrap().click();
+        h.run();
+    };
+    for (name, ..) in PRESETS.iter().rev() {
+        pick(&mut h, "Look", &title(name));
+        saves(&mut h, &Effects::preset(name).unwrap(), name);
+    }
+    assert!(logged(&h, "project.set_look: ok"));
+    // This world has no lava, falls or sea: the log says so, by name.
+    assert!(logged(&h, "effects.plan: ") && h.state().log_lines().any(|l| l.level == Level::Warn));
+
+    // Off is the last one picked: now one step up on every slider, a group at a time.
+    let mut want = Effects::default();
+    for group in ["light", "surface", "water", "lava", "dust", "smoke"] {
+        pick(&mut h, "Show", &title(group));
+        for f in Effects::fields()
+            .filter(|f| f.group == group && !["exposure", "bloom", "vignette"].contains(&f.key))
+        {
+            // Its label carries its value: `Gusts 1.5 × wind`.
+            let is_it = |l: Option<String>| {
+                l.and_then(|l| l.strip_prefix(f.label).map(str::to_owned))
+                    .is_some_and(|rest| {
+                        rest.trim_start()
+                            .starts_with(|c: char| c.is_ascii_digit() || c == '-')
+                    })
+            };
+            let slider = || by().role(Role::Slider).predicate(move |n| is_it(n.label()));
+            h.get(slider()).scroll_to_me();
+            h.run();
+            h.get(slider()).focus();
+            h.run();
+            let key = if f.default >= f.max {
+                Key::ArrowLeft
+            } else {
+                Key::ArrowRight
+            };
+            h.key_press(key);
+            h.run();
+        }
+        // What the window shows is what is saved: read the group back and check every value moved.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            h.step();
+            let mut got = saved(&server);
+            let still: Vec<&str> = Effects::fields()
+                .filter(|f| f.group == group && !["exposure", "bloom", "vignette"].contains(&f.key))
+                .filter(|f| {
+                    let v = *got.slot(f.group, f.key).unwrap();
+                    v == f.default || v < f.min || v > f.max
+                })
+                .map(|f| f.key)
+                .collect();
+            if still.is_empty() {
+                // The other groups are as they were left.
+                for f in Effects::fields().filter(|f| f.group == group) {
+                    *want.slot(f.group, f.key).unwrap() = *got.slot(f.group, f.key).unwrap();
+                }
+                assert_eq!(got, want, "{group}");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "{group}: not moved or saved: {still:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        settle(&mut h, |_| true);
+    }
+    assert!(
+        !h.state().log_lines().any(|l| l.level == Level::Error),
+        "{:?}",
+        h.state()
+            .log_lines()
+            .filter(|l| l.level == Level::Error)
+            .map(|l| l.text.clone())
+            .collect::<Vec<_>>()
+    );
+
+    // The sand's layer, from its list.
+    pick(&mut h, "Show", "Dust");
+    pick(&mut h, "Sand layer", "height");
+    want.sand_layer = Some("height".into());
+    saves(&mut h, &want, "sand layer");
+
+    // Strong wind over bare ground: the log says how many of what stand in the world.
+    let set = |effects: Value| {
+        let r = server.invoke(Request::new(
+            "project.set_look",
+            json!({ "effects": effects }),
+        ));
+        assert!(r.error.is_none(), "{:?}", r.error);
+    };
+    set(json!({ "dust": { "sand": 1.0, "gust": 3.0 } }));
+    settle(&mut h, |a| {
+        a.log_lines().any(|l| {
+            l.level == Level::Info
+                && l.text.starts_with("effects.plan: ok (")
+                && l.text.contains(" sand")
+        })
+    });
+    // A sand layer that is not there: an error by name, and the window goes on.
+    set(json!({ "dust": { "sand": 1.0 }, "sand_layer": "gone" }));
+    settle(&mut h, |a| {
+        a.log_lines()
+            .any(|l| l.level == Level::Error && l.text.contains("gone"))
+    });
+    // Nothing of the last plan stays on the ground.
+    assert_eq!(h.state().viewport.particle_count(), 0);
+    set(json!({ "dust": { "sand": 1.0, "gust": 3.0 } }));
+    settle(&mut h, |a| a.viewport.particle_count() > 0);
+    // Exported at once after an edit, before the look's own delayed save: the edit is in it.
+    pick(&mut h, "Look", "Dust storm");
+    let export = || by().role(Role::Button).label("Export");
+    h.get_all(export()).next().unwrap().scroll_to_me();
+    h.run_steps(4);
+    h.get_all(export()).next().unwrap().click();
+    h.run_steps(1);
+    settle(&mut h, |a| {
+        a.log_lines()
+            .any(|l| l.text.starts_with("terrain.export_profile: "))
+    });
+    assert!(logged(&h, "terrain.export_profile: ok"));
+    let doc = std::fs::read(dir.path().join("Kit.jdproj/exports/unity/effects.json")).unwrap();
+    let doc: Value = serde_json::from_slice(&doc).unwrap();
+    let storm = doc["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["key"] == "storm");
+    assert_eq!(storm.unwrap()["value"], json!(0.6));
+    pick(&mut h, "Look", "Off");
+    saves(&mut h, &Effects::default(), "off");
 }

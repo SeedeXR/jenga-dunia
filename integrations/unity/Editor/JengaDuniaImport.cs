@@ -31,7 +31,7 @@ namespace JengaDunia
         [Serializable] class RegionDoc { public string file; public float[] world_extent_m; public bool centred; public float[] region_centre_m; public float[] probe_sw, probe_ne; }
         [Serializable] class Report
         {
-            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m; public int[] water_flow_px; public float[] water_flow_at_probe; public int road_triangles, cliff_triangles, cliff_vertices_under_terrain; public float road_probe_dist_m, road_ground_gap_m, cliff_probe_dist_m; public int region_meshes, region_centred_meshes, region_probes_checked; public float region_probe_max_dist_m;
+            public string unity, dir; public bool tree_casts_shadows; public int heightmap_resolution, source_px, alphamap_layers, trees, tree_lods, holes, caves, cave_triangles, water_triangles, mask_maps; public string pipeline, terrain_shader, tree_model; public float tree_distance; public int nav_volumes, navmesh_triangles, nav_probes, nav_probes_open_before, nav_probes_blocked; public float nav_agent_slope; public int nav_agent_types; public bool height_blend; public float cave_entrance_max_dist_m, water_probe_dist_m; public int[] water_flow_px; public float[] water_flow_at_probe; public int road_triangles, cliff_triangles, cliff_vertices_under_terrain; public float road_probe_dist_m, road_ground_gap_m, cliff_probe_dist_m; public string effects; public int region_meshes, region_centred_meshes, region_probes_checked; public float region_probe_max_dist_m;
             public float[] terrain_size, sampled_height_min_max; public string[] layers; public float mean_height; public float[] layer_mean_height; public string[] layer_detail; public float[] layer_tile_m; public List<string> warnings = new List<string>(); public bool ok;
         }
 
@@ -166,8 +166,12 @@ namespace JengaDunia
                 ?? throw new Exception("URP is not installed in this project");
             var create = t.GetMethod("Create", BindingFlags.Public | BindingFlags.Static) ?? throw new Exception("UniversalRenderPipelineAsset.Create not found");
             var args = new object[create.GetParameters().Length];
+            // Without a renderer the pipeline draws nothing (only logs so).
+            var renderer = ScriptableObject.CreateInstance(Type.GetType("UnityEngine.Rendering.Universal.UniversalRendererData, Unity.RenderPipelines.Universal.Runtime"));
+            renderer.GetType().GetField("postProcessData")?.SetValue(renderer, AssetDatabase.LoadMainAssetAtPath("Packages/com.unity.render-pipelines.universal/Runtime/Data/PostProcessData.asset"));
+            AssetDatabase.CreateAsset(renderer, "Assets/JengaDunia-URP-Renderer.asset");
+            args[0] = renderer;
             var asset = (UnityEngine.Rendering.RenderPipelineAsset)create.Invoke(null, args);
-            if (!AssetDatabase.IsValidFolder("Assets/JengaDunia")) AssetDatabase.CreateFolder("Assets", "JengaDunia");
             AssetDatabase.CreateAsset(asset, "Assets/JengaDunia-URP.asset");
             UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline = asset;
             QualitySettings.renderPipeline = asset;
@@ -633,6 +637,20 @@ namespace JengaDunia
                     if (rd.centred) report.region_centred_meshes++;
                     report.region_probe_max_dist_m = Math.Max(report.region_probe_max_dist_m, worst);
                     if (worst > 0.01f) throw new Exception($"region {rd.file}: a corner sample is {worst:F3} m from the placed mesh: the placement is wrong");
+                }
+                // effects.json → the JD Effects object (JengaDuniaEffectsImport.cs), checked as it lands.
+                if (File.Exists(Path.Combine(dir, "effects.json")))
+                {
+                    JengaDuniaEffects Effects() => EffectsImport.Build(dir, new[] { terrain }, water != null ? water.GetComponentsInChildren<Renderer>() : new Renderer[0]);
+                    var fx = Effects();
+                    if (Arg("-jdShot") != null)
+                    {
+                        // The check imports over a storm: its fog must go with it.
+                        fx.dust.storm = 1; fx.Apply(); fx = Effects();
+                        if (RenderSettings.fog != fx.Haze + fx.Storm > 0) throw new Exception("the last import's fog stayed on");
+                    }
+                    report.effects = EffectsImport.Check(fx, dir, Arg("-jdShot"));
+                    UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");
                 }
                 if (caveRoots.Count > 0 || water != null || overlays > 0) UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, "Assets/JengaDunia/Terrain.unity");
                 report.terrain_size = new[] { data.size.x, data.size.y, data.size.z };

@@ -23,7 +23,7 @@ pub const JET_MPS: f32 = 1.5;
 
 /// A waterfall to draw: lip and foot `[u, v, z]` in metres from the world's south-west corner
 /// (`hydrology.waterfalls`), and its width across the river.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct FallSheet {
     /// Top of the fall.
     pub lip: [f32; 3],

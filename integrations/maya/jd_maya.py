@@ -33,9 +33,11 @@ def run_jd(binary, args):
     return last["result"]
 
 
-def import_project(project, layer="height", step=0, jd=""):
+def import_project(project, layer="height", step=0, jd="", water=True, effects=True):
     """Import the terrain into a group `JD_<project>` tagged with jdProject, jdLayer and jdStep (the
-    mesh's grid step, for a plugin planting on it). Returns (group, the export's report)."""
+    mesh's grid step, for a plugin planting on it). With `water`, the project's rivers, lakes and falls
+    come in as `JD_<project>_water`; with `effects`, the look's effects as the editable `JD_Effects`
+    (jd_effects.py). Returns (group, the terrain export's report)."""
     import maya.cmds as cmds
 
     binary = jd_binary(jd)
@@ -56,6 +58,26 @@ def import_project(project, layer="height", step=0, jd=""):
         cmds.addAttr(group, longName=attr, dataType="string")
         cmds.setAttr(f"{group}.{attr}", value, type="string")
     cmds.addAttr(group, longName="jdStep", attributeType="long", defaultValue=int(report["step"]))
+    wet = []
+    graph = run_jd(binary, ["op", "graph.list", "--project", project]) if water else {}
+    published = [(n.get("params") or {}).get("layer", "") for n in graph.get("nodes", []) if n.get("kind", "").startswith("jd.output.height@")]
+    if any(l == "lakes" or l.endswith("_water") for l in published) or any(n.get("kind") == "jd.hydrology.waterfalls@1" for n in graph.get("nodes", [])):
+        path = os.path.join(out, "water.fbx")
+        try:
+            run_jd(binary, ["op", "water.export", "--project", project, "--params", json.dumps({"path": path, "layer": layer})])
+        except RuntimeError as e:  # water nodes, but no water in this world
+            cmds.warning(str(e))
+        else:
+            before = set(cmds.ls(assemblies=True))
+            cmds.file(path, i=True, type="FBX", ignoreVersion=True, options="fbx")
+            wet = [cmds.group([n for n in cmds.ls(assemblies=True) if n not in before], name=f"JD_{name}_water")]
+    if effects and run_jd(binary, ["op", "project.info", "--project", project]).get("look", {}).get("effects"):
+        import jd_effects
+
+        # The scene reads the maps from disk for as long as it lives: into Maya's project, not a temp folder.
+        maps = os.path.join(cmds.workspace(query=True, rootDirectory=True), "sourceimages", "JengaDunia", name)
+        made = run_jd(binary, ["op", "effects.export", "--project", project, "--params", json.dumps({"dir": maps, "layer": layer})])
+        jd_effects.import_effects(os.path.join(made["dir"], "effects.json"), [group], wet)
     return group, report
 
 

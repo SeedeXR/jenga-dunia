@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EffectsExported",
+  "description": "`effects.export` result.",
+  "type": "object",
+  "properties": {
+    "dir": {
+      "description": "The folder.",
+      "type": "string"
+    },
+    "files": {
+      "description": "Files written there: `effects.json` and the maps it names.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "emitters": {
+      "description": "Emitters listed.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "dir",
+    "files",
+    "emitters"
+  ]
+}

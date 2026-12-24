@@ -22,3 +22,14 @@ mayapy integrations/maya/jd_maya.py target/release/jd World.jdproj
 ```
 
 It prints `JD_MAYA_IMPORT {…}`. The Mimea plugin's Maya add-on (`plugins/mimea/maya/jd_mimea_maya.py`) plants such a group; see [docs/user/mimea.md](../../docs/user/mimea.md).
+
+## Effects
+
+`jd_effects.py` brings the look's effects in as native nodes driven by one node, `JD_Effects` ([docs/user/effects.md](../../docs/user/effects.md)). `jd_maya.import_project` calls it when the project has effects. Headless check, on a world with every effect on:
+
+```
+scripts/effects-world.sh /tmp/fx
+mayapy integrations/maya/jd_effects.py target/debug/jd /tmp/fx/World.jdproj /tmp/fx/maya.png
+```
+
+It compares every particle's position with the formula, the sun's direction with the file, and checks that each property drives something and that the scene follows an edit; then it renders the picture with Viewport 2.0. Verified with Maya 2027.

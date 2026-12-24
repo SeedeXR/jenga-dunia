@@ -28,6 +28,8 @@ pub struct Post {
     pub bloom: f32,
     /// Corner darkening; 0 = off.
     pub vignette: f32,
+    /// Brightness above which a pixel blooms.
+    pub threshold: f32,
 }
 
 impl Default for Post {
@@ -36,6 +38,7 @@ impl Default for Post {
             exposure: 1.0,
             bloom: 0.0,
             vignette: 0.0,
+            threshold: THRESHOLD,
         }
     }
 }
@@ -460,7 +463,7 @@ impl PostGpu {
             dir_inv: [0.0; 4],
             params: [0.0; 4],
             final_: [0.0; 4],
-            bright: [THRESHOLD, 0.0, 0.0, 0.0],
+            bright: [post.threshold, 0.0, 0.0, 0.0],
             offsets: [[0.0; 4]; 3],
             weights: [[0.0; 4]; 3],
         };
@@ -545,6 +548,7 @@ mod tests {
             exposure: 1.5,
             bloom: 0.3,
             vignette: 0.25,
+            ..Post::default()
         };
         assert_eq!(
             p.info().as_deref(),

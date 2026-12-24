@@ -144,6 +144,10 @@ pub struct Look {
     /// Viewport sun and sky.
     #[serde(default)]
     pub sun: Option<SunLook>,
+    /// Light, surface, water, lava, dust and smoke effects (unset: none), drawn by Studio and
+    /// written by `effects.export` for the engines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<jd_terrain::fx::Effects>,
 }
 
 /// Scatter settings of the look.
@@ -215,6 +219,9 @@ impl Look {
             {
                 return Err("sun: turbidity 2..10, clouds and fog 0..1".into());
             }
+        }
+        if let Some(fx) = &self.effects {
+            fx.validate()?;
         }
         Ok(())
     }
@@ -747,49 +754,65 @@ impl Project {
 
     fn acquire_lock(&mut self) -> JdResult<Option<Warning>> {
         let lock = self.root.join(LOCK_FILE);
-        let mut warning = None;
-        if let Ok(existing) = fs::read_to_string(&lock) {
-            let holder: Option<LockInfo> = serde_json::from_str(&existing).ok();
-            let me = hostname();
-            match holder {
-                // A lock from another machine cannot be probed; treat it as held.
-                Some(h) if h.host != me => {
-                    return Err(JdError::new(ErrorCode::E_PERMISSION, "project is locked from another host")
-                        .why("The lock holder cannot be checked from this machine; two writers would corrupt the project.")
-                        .next("Close Jenga Dunia on the other machine, or delete `.lock` if you are sure it is stale.")
-                        .detail("pid", h.pid)
-                        .detail("host", h.host));
-                }
-                Some(h) if h.pid != std::process::id() && process_alive(h.pid) => {
-                    return Err(JdError::new(ErrorCode::E_PERMISSION, "project is locked by another process")
-                        .why("Two writers would corrupt the project.")
-                        .next("Close the other Jenga Dunia instance, or delete `.lock` if you are sure it is stale.")
-                        .detail("pid", h.pid)
-                        .detail("host", h.host));
-                }
-                Some(h) if h.pid != std::process::id() => {
-                    warning = Some(
-                        Warning::new(
-                            "W_STALE_LOCK",
-                            format!("stale lock from pid {} overridden", h.pid),
-                        )
-                        .with_details(serde_json::json!({ "pid": h.pid })),
-                    );
-                }
-                _ => {}
-            }
-        }
         // A per-instance nonce makes lock ownership precise: dropping one Project never removes a
         // lock that a newer instance (same pid) now holds.
         self.lock_nonce = ulid_nonce();
-        let info = LockInfo {
+        let info = serde_json::to_vec(&LockInfo {
             pid: std::process::id(),
             host: hostname(),
             ts: now_rfc3339(),
             nonce: self.lock_nonce.clone(),
-        };
-        write_atomic(&lock, &serde_json::to_vec(&info)?)?;
-        Ok(warning)
+        })?;
+        // Creating the file is the test and the taking in one step: of two processes opening at once,
+        // one gets it. A lock let go, or still being written, while we look at it is looked at again.
+        for _ in 0..20 {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock)
+            {
+                Ok(mut f) => {
+                    f.write_all(&info)?;
+                    return Ok(None);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+            let holder = fs::read_to_string(&lock)
+                .ok()
+                .and_then(|text| serde_json::from_str::<LockInfo>(&text).ok());
+            let Some(h) = holder else {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
+            };
+            // A lock from another machine cannot be probed; treat it as held.
+            if h.host != hostname() {
+                return Err(JdError::new(ErrorCode::E_PERMISSION, "project is locked from another host")
+                    .why("The lock holder cannot be checked from this machine; two writers would corrupt the project.")
+                    .next("Close Jenga Dunia on the other machine, or delete `.lock` if you are sure it is stale.")
+                    .detail("pid", h.pid)
+                    .detail("host", h.host));
+            }
+            let own = h.pid == std::process::id();
+            if !own && process_alive(h.pid) {
+                return Err(JdError::new(ErrorCode::E_PERMISSION, "project is locked by another process")
+                    .why("Two writers would corrupt the project.")
+                    .next("Close the other Jenga Dunia instance, or delete `.lock` if you are sure it is stale.")
+                    .detail("pid", h.pid)
+                    .detail("host", h.host));
+            }
+            write_atomic(&lock, &info)?;
+            return Ok((!own).then(|| {
+                Warning::new(
+                    "W_STALE_LOCK",
+                    format!("stale lock from pid {} overridden", h.pid),
+                )
+                .with_details(serde_json::json!({ "pid": h.pid }))
+            }));
+        }
+        // Never readable: a damaged lock file holds nobody out.
+        write_atomic(&lock, &info)?;
+        Ok(None)
     }
 }
 

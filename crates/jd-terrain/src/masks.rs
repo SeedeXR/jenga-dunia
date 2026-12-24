@@ -80,6 +80,7 @@ pub fn occlusion_mask(h: &Heightfield, spacing_m: [f32; 2], reach_m: f32) -> JdR
         let mut sum = 0.0f32;
         for (dx, dy) in DIRS {
             let step = (dx as f32 * spacing_m[0]).hypot(dy as f32 * spacing_m[1]);
+            // The steepest rise; its angle is taken once, at the end.
             let mut best = 0.0f32;
             let mut k = 1i64;
             while (k as f32) * step <= reach_m {
@@ -87,13 +88,10 @@ pub fn occlusion_mask(h: &Heightfield, spacing_m: [f32; 2], reach_m: f32) -> JdR
                 if nx < 0 || ny < 0 || nx >= w || ny >= hh {
                     break;
                 }
-                let rise = h.get(nx as u32, ny as u32) - z0;
-                if rise > 0.0 {
-                    best = best.max((rise / (k as f32 * step)).atan());
-                }
+                best = best.max((h.get(nx as u32, ny as u32) - z0) / (k as f32 * step));
                 k += 1;
             }
-            sum += best / std::f32::consts::FRAC_PI_2;
+            sum += best.atan() / std::f32::consts::FRAC_PI_2;
         }
         (sum / 8.0).clamp(0.0, 1.0)
     });

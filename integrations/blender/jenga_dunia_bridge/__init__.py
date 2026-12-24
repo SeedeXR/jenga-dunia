@@ -26,6 +26,8 @@ import bpy
 from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
 
+from .effects import import_effects
+
 
 def jd_binary(preferred=""):
     """The `jd` executable to use: preference, then $JD_BIN, then PATH; None when absent."""
@@ -57,7 +59,7 @@ def _adopt(objects, collection, prefix):
             obj.name = f"{prefix} {obj.name}"
 
 
-def import_project(context, binary, project, layer, step, texture, scatter_mask, spacing_m, seed, caves=True, water=True, region=None, region_centred=False):
+def import_project(context, binary, project, layer, step, texture, scatter_mask, spacing_m, seed, caves=True, water=True, region=None, region_centred=False, effects=True):
     """Export through `jd` and import into a new collection. Returns (terrain objects, instance count, mesh report).
 
     With `region` (u0, v0, u1, v1 metres from the south-west corner), only that rectangle of the
@@ -68,7 +70,9 @@ def import_project(context, binary, project, layer, step, texture, scatter_mask,
     With `caves`, every `jd.cave.system@1` node comes along: its walls and speleothems as a mesh in
     the terrain's frame, and the terrain exported with the `cave_holes` layer so it opens over the mouths.
     With `water`, the project's water (every published `lakes` / `*_water` depth layer and the
-    waterfalls' sheets, `water.export`) comes in as one mesh on the terrain."""
+    waterfalls' sheets, `water.export`) comes in as one mesh on the terrain.
+    With `effects`, the look's effects (Studio's Effects card) come in as native objects driven by the
+    `JD Effects` empty's properties (effects.py); a project without any imports as before."""
     project = os.path.abspath(project)
     name = os.path.splitext(os.path.basename(project))[0]
     exports = tempfile.mkdtemp(prefix="jd-blender-")
@@ -125,6 +129,7 @@ def import_project(context, binary, project, layer, step, texture, scatter_mask,
         before = set(bpy.data.objects)
         bpy.ops.import_scene.gltf(filepath=path)
         _adopt([o for o in bpy.data.objects if o not in before], collection, f"JD {name} cave {i + 1}")
+    wet = []
     if has_water:
         path = os.path.join(exports, "water.glb")
         try:
@@ -134,7 +139,11 @@ def import_project(context, binary, project, layer, step, texture, scatter_mask,
         if path:
             before = set(bpy.data.objects)
             bpy.ops.import_scene.gltf(filepath=path)
-            _adopt([o for o in bpy.data.objects if o not in before], collection, f"JD {name} water")
+            wet = [o for o in bpy.data.objects if o not in before]
+            _adopt(wet, collection, f"JD {name} water")
+    if effects and run_jd(binary, ["op", "project.info", "--project", project]).get("look", {}).get("effects"):
+        made = run_jd(binary, ["op", "effects.export", "--project", project, "--params", json.dumps({"dir": exports, "layer": layer})])
+        import_effects(context, os.path.join(made["dir"], "effects.json"), terrain, wet, collection)
     return terrain, count, report
 
 
@@ -163,6 +172,7 @@ class JD_OT_import_project(bpy.types.Operator, ImportHelper):
     scatter_mask: StringProperty(name="Scatter mask", default="", description="0..1 layer to scatter instances from (empty = none)")
     spacing_m: FloatProperty(name="Spacing (m)", default=40.0, min=0.1)
     seed: IntProperty(name="Seed", default=1, min=0)
+    effects: BoolProperty(name="Effects", default=True, description="Bring the look's effects (shadows, haze, dust, water, lava, smoke, particles) in as native objects, editable on the JD Effects empty")
     region: FloatVectorProperty(name="Region (m)", size=4, default=(0.0, 0.0, 0.0, 0.0), description="u0, v0, u1, v1 from the world's south-west corner: import only that rectangle at full resolution, in place (all 0 = the whole world)")
     region_centred: BoolProperty(name="Region pivot at centre", default=False, description="Centre the region's mesh on itself (its own pivot, as a streamed tile wants); the object is still placed where the region sits")
 
@@ -177,7 +187,7 @@ class JD_OT_import_project(bpy.types.Operator, ImportHelper):
             region = tuple(self.region) if any(self.region) else None
             if self.region_centred and not region:
                 self.report({"WARNING"}, "Region pivot at centre applies to a region: set Region (m); importing the whole world, centred already")
-            terrain, count, report = import_project(context, binary, project, self.layer, self.step, self.texture, self.scatter_mask, self.spacing_m, self.seed, region=region, region_centred=self.region_centred)
+            terrain, count, report = import_project(context, binary, project, self.layer, self.step, self.texture, self.scatter_mask, self.spacing_m, self.seed, region=region, region_centred=self.region_centred, effects=self.effects)
         except (RuntimeError, OSError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -244,12 +254,33 @@ class JD_OT_import_splines(bpy.types.Operator, ImportHelper):
         return {"FINISHED"}
 
 
+class JD_OT_import_effects(bpy.types.Operator, ImportHelper):
+    """Import Jenga Dunia effects (effects.export's effects.json); selected meshes take the surface effects"""
+
+    bl_idname = "jd.import_effects"
+    bl_label = "Import Jenga Dunia effects (.json)"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="effects.json", options={"HIDDEN"})
+
+    def execute(self, context):
+        try:
+            control, made = import_effects(context, self.filepath, [o for o in context.selected_objects if o.type == "MESH"])
+        except (RuntimeError, OSError, ValueError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Imported effects: edit them on {control.name}; particles: {', '.join(made['particles']) or 'none'}")
+        return {"FINISHED"}
+
+
 def menu_func(self, _context):
     self.layout.operator(JD_OT_import_project.bl_idname, text="Jenga Dunia project (.jdproj)")
     self.layout.operator(JD_OT_import_splines.bl_idname, text="Jenga Dunia splines (.geojson)")
+    self.layout.operator(JD_OT_import_effects.bl_idname, text="Jenga Dunia effects (.json)")
 
 
-classes = (JDBridgePreferences, JD_OT_import_project, JD_OT_import_splines,)
+classes = (JDBridgePreferences, JD_OT_import_project, JD_OT_import_splines, JD_OT_import_effects)
 
 
 def register():

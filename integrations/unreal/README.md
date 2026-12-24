@@ -63,3 +63,13 @@ Regions: `jd_region.place("<file>.glb.jd-region.json", landscape_location_cm=…
 Cliffs: `cliffs.glb` (from `terrain.export_profile {cliffs: {…}}`: the steep faces pushed out into overhangs) imports and places as the water, the heightmap being the base heightfield lowered under it; set its collision to complex-as-simple and give it a tri-planar rock material. The check maps its axes from `cliffs.json`'s bounds (exact).
 
 The flow map `water_flow.png` (water direction and Manning speed in R, G around 0.5, depth in B, water in A; layout and scale in `water.json` → `flow_map`) is data, not colour: import it with sRGB off and `TC_VectorDisplacementmap` compression (the check does: 512², linear) and sample it in the water material with the water mesh's UVs.
+## Effects
+
+`jd_effects.py` builds the look's effects (`effects.json` of a profile exported with `"effects": true`) as native actors and materials, every property a scalar of `MPC_JD_Effects` ([docs/user/effects.md](../../docs/user/effects.md)). Check:
+
+```
+scripts/effects-world.sh /tmp/fx
+scripts/unreal-import-check.sh --effects /tmp/fx/unreal /tmp/fx/terrain.glb
+```
+
+It reads back the properties, the instances and their data, and the sun's direction; edits a property and sees the actor follow; compiles every material and takes `jd-unreal-effects.png` (the terrain mesh stands in for the Landscape). Verified with Unreal 5.9. The first run in a new project compiles the engine's own shaders and takes some minutes; after that, about 20 s.
