@@ -331,13 +331,7 @@ mod tests {
         assert_eq!(ys.len(), 14);
         assert_eq!(m.height_range, [100.0, 102.0]);
         // Cell (4, 4)'s centre: 45 m east, 45 m north → x = −5, z = +5.
-        assert!(
-            m.positions
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .any(|p| *p == [-5.0, 102.0, 5.0])
-        );
+        assert!(m.positions.as_chunks::<3>().0.contains(&[-5.0, 102.0, 5.0]));
         let mut dry = depth.clone();
         dry.fill_with(|_, _| 0.01);
         assert!(

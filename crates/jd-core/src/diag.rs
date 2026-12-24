@@ -97,39 +97,6 @@ pub fn env_info() -> EnvInfo {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{BenchParams, BenchScene, bench};
-    #[test]
-    fn bench_s1_runs_small_and_is_deterministic() {
-        let p = BenchParams {
-            scene: BenchScene::S1,
-            size_px: Some(64),
-        };
-        let a = bench(&p).expect("bench");
-        let b = bench(&p).expect("bench");
-        assert_eq!(a.stages.len(), 4);
-        assert!(a.stages.iter().all(|s| s.ms >= 0.0));
-        assert_eq!(a.size_px, 64);
-        assert_eq!(a.content_hash, b.content_hash, "same scene, same hash");
-        assert!(
-            bench(&BenchParams {
-                scene: BenchScene::S1,
-                size_px: Some(4)
-            })
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn env_info_reports_sane_values() {
-        let e = super::env_info();
-        assert!(e.cpus >= 1);
-        assert!(e.memory_total_bytes > 0);
-        assert_eq!(e.tools.len(), super::OPTIONAL_TOOLS.len());
-    }
-}
-
 /// Benchmark scenes (`docs/spec/performance-targets.md`).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, schemars::JsonSchema,
@@ -295,4 +262,37 @@ pub fn bench(p: &BenchParams) -> jd_types::JdResult<BenchReport> {
         },
         content_hash: eroded.content_hash().to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BenchParams, BenchScene, bench};
+    #[test]
+    fn bench_s1_runs_small_and_is_deterministic() {
+        let p = BenchParams {
+            scene: BenchScene::S1,
+            size_px: Some(64),
+        };
+        let a = bench(&p).expect("bench");
+        let b = bench(&p).expect("bench");
+        assert_eq!(a.stages.len(), 4);
+        assert!(a.stages.iter().all(|s| s.ms >= 0.0));
+        assert_eq!(a.size_px, 64);
+        assert_eq!(a.content_hash, b.content_hash, "same scene, same hash");
+        assert!(
+            bench(&BenchParams {
+                scene: BenchScene::S1,
+                size_px: Some(4)
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn env_info_reports_sane_values() {
+        let e = super::env_info();
+        assert!(e.cpus >= 1);
+        assert!(e.memory_total_bytes > 0);
+        assert_eq!(e.tools.len(), super::OPTIONAL_TOOLS.len());
+    }
 }

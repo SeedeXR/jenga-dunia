@@ -3566,7 +3566,6 @@ dependencies = [
  "smallvec",
  "tempfile",
  "tiff",
- "tracing",
 ]
 
 [[package]]

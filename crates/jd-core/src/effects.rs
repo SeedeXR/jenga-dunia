@@ -232,7 +232,7 @@ impl World {
             {
                 continue;
             }
-            let Some(f) = published(name).filter(&fits) else {
+            let Some(f) = published(name).filter(fits) else {
                 continue;
             };
             water = Some(match water {
@@ -282,8 +282,7 @@ impl World {
             } else {
                 vents.extend(params.vents.iter().map(|v| (v.at, v.rate_m3_s)));
             }
-            if let (Some(t), Some(h)) = (of(id, "lava").filter(&fits), of(id, "heat").filter(&fits))
-            {
+            if let (Some(t), Some(h)) = (of(id, "lava").filter(fits), of(id, "heat").filter(fits)) {
                 // ponytail: one lava field — the last lava node's (it runs over the others').
                 lava = Some(Lava {
                     thickness: t,
