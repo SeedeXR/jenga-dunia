@@ -38,7 +38,13 @@ fn connect(ready: &Value) -> (Client, Events, mpsc::Receiver<JdError>) {
             ready["token"].as_str().unwrap(),
             "test",
         ),
-        Box::new(move |t, d| ev.lock().unwrap().push((t.to_owned(), d.clone()))),
+        Box::new(move |t, d| {
+            if t == "shutdown" {
+                // A busy client: the engine must not be gone before the goodbye has arrived.
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            ev.lock().unwrap().push((t.to_owned(), d.clone()));
+        }),
         Box::new(move |e| {
             let _ = tx.lock().unwrap().send(e.clone());
         }),

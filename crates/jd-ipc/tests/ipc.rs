@@ -311,6 +311,30 @@ fn shutdown_tells_clients_and_fails_later_calls() {
     assert_eq!(err.code, ErrorCode::E_ENGINE_UNAVAILABLE);
 }
 
+#[test]
+fn shutdown_waits_for_the_goodbye_to_arrive_but_not_for_a_stuck_client() {
+    for (busy_ms, arrives) in [(200, true), (3000, false)] {
+        let s = server();
+        let got = Arc::new(Mutex::new(false));
+        let seen = got.clone();
+        let _c = Client::connect(
+            ClientConfig::new(s.socket(), s.token(), "test"),
+            Box::new(move |t, _| {
+                if t == "shutdown" {
+                    std::thread::sleep(Duration::from_millis(busy_ms));
+                    *seen.lock().unwrap() = true;
+                }
+            }),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let started = Instant::now();
+        s.shutdown("studio quit");
+        assert_eq!(*got.lock().unwrap(), arrives, "busy for {busy_ms} ms");
+        assert!(started.elapsed() < Duration::from_millis(2500));
+    }
+}
+
 /// A hand-rolled engine: welcomes the client, then runs `then` with the connection.
 fn fake_engine(
     then: impl FnOnce(Stream) + Send + 'static,

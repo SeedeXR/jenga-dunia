@@ -4,6 +4,7 @@ use std::io::{self, BufReader};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use interprocess::local_socket::{ListenerOptions, Stream, prelude::*};
 use jd_core::{Context, Registry, Request, Response, Scope, Status};
@@ -14,6 +15,9 @@ use crate::{
     Endpoint, Frame, FrameError, HANDSHAKE_TIMEOUT, PROTOCOL, SharedRead, name_of, new_token,
     read_frame, tokens_match, write_frame,
 };
+
+/// How long [`Server::shutdown`] waits for the clients to close.
+const GOODBYE: Duration = Duration::from_secs(1);
 
 /// The engine server: one listener, a reader thread per connection, a worker thread per call.
 pub struct Server {
@@ -100,7 +104,7 @@ impl Server {
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "incoming connection failed");
-                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            std::thread::sleep(Duration::from_millis(50));
                         }
                     }
                 }
@@ -150,7 +154,8 @@ impl Server {
     }
 
     /// Tell every client (`shutdown` event, then `bye`) and stop accepting. Clients close their
-    /// side on `bye`; operations still running finish.
+    /// side on `bye`, which this waits for, at most [`GOODBYE`]: Windows discards what a client has
+    /// not read yet when the process ends. Operations still running finish.
     /// Idempotent; dropping the server does the same.
     pub fn shutdown(&self, reason: &str) {
         let Some(accept) = self
@@ -175,6 +180,14 @@ impl Server {
             let _ = Stream::connect(name);
         }
         drop(accept);
+        let until = Instant::now() + GOODBYE;
+        while !self.shared.peers().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let unread = self.shared.peers().len();
+        if unread > 0 {
+            tracing::warn!(unread, "clients did not close after the goodbye");
+        }
         tracing::info!(reason, "engine server stopped");
     }
 }
