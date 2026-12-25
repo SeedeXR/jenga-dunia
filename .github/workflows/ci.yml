@@ -90,6 +90,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
+        # Debug builds name every GPU object, and the Vulkan loader Ubuntu ships (1.4.341) looks the
+        # device up without the lock vkDestroyDevice holds: tests drawing in parallel, a device each,
+        # crashed in it (11 of 65 runs; 0 of 94 with this). The loader's main branch has one lock.
+        env:
+          WGPU_DEBUG: "0"
         run: cargo test --workspace
       - name: Build release binaries
         run: cargo build --release -p jd-cli -p jd-mcp
