@@ -78,7 +78,7 @@ Engines also each choose which diagonal splits a cell into two triangles. A plan
 | `water_dir` | The local current direction − the world current direction, radians, in the same sense as yaw. |
 | Weather | `{"format": "mimea-weather", "version": 1, "wind": {"speed_mps", "toward_deg"}, "sea"?: {"wave_height_m", "period_s", "depth_m", "current_mps", "current_toward_deg"}}`. Directions are degrees from +x toward +z, the way the flow goes. |
 | From Jenga Dunia's settings | `toward_deg` = (world `azimuth_deg` + 90) mod 360, because the world wind is the compass direction it blows from. `current_toward_deg` = (current layer − 90) mod 360. |
-| Assets | `<assets_dir>/<variant>.glb` / `.fbx`, plus `<variant>.mimea.json` (wind response, materials, LOD sizes) and the textures. |
+| Assets | `<assets_dir>/<variant>.glb` / `.fbx`, plus `<variant>.mimea.json` (wind response, LOD sizes and the full materials: roughness, bark relief, glow, light through leaves) and the textures. Mimea's importers build each engine's materials from that file, so keep it beside the model. |
 
 ## The physics
 
@@ -118,6 +118,8 @@ Engines also each choose which diagonal splits a cell into two triangles. A plan
 
 ## In the engines
 
+Planting again from the same `plants.json` replaces the earlier plants. A different file adds a second planting, even when both have the same name.
+
 The plugin's add-ons place the plants with Mimea's own importers, so they move. Each acts on a terrain Jenga Dunia's own bridge imported, which remembers its project, layer, grid step and region. Every check below runs headless on real Mimea assets and compares every placed plant with its row and with the terrain under it.
 
 **Blender** (`plugins/mimea/blender/jenga_dunia_mimea`, a Blender extension beside the Jenga Dunia Bridge):
@@ -149,12 +151,12 @@ The plugin's add-ons place the plants with Mimea's own importers, so they move. 
 **Maya** (`plugins/mimea/maya/jd_mimea_maya.py`):
 - Import the terrain with Jenga Dunia's `integrations/maya/jd_maya.py`: `jd_maya.import_project(project)` or **Jenga Dunia ▸ Import project…**. That gives a group `JD_<project>` tagged with the project, layer and step.
 - Then call `jd_mimea_maya.plant(group, "oak, grass", mask=…)`, or select the group and choose **Jenga Dunia ▸ Plant with Mimea…**.
-- Mimea's `mimea_maya.import_meadow` places the plants under the group: one deformed copy per plant up to 200 plants, and a Maya instancer fed by banded wind drivers above, all with Mimea's `mimeaFlow` deformer (compiled when Mimea built it for this Maya, else Python).
+- Mimea's `mimea_maya.import_meadow` places the plants under the group: one deformed copy per plant up to 200 plants, and above that a Maya instancer whose plants share wind-driven sources by place along the wind and by facing (each leans downwind, within 45°), all with Mimea's `mimeaFlow` deformer (compiled when Mimea built it for this Maya, else Python).
 - Maya is Y-up in centimetres, and the FBX import scales the metre file ×100, so terrain and plants line up with no transform.
 - Point `MIMEA_MAYA` at Mimea's `integrations/maya`.
 - `mayapy plugins/mimea/maya/jd_mimea_maya.py <jd> <project> "<species>" <spacing>` checks it headless (Maya 2027, compiled deformer):
-  - 58 plants as copies: 2.8 s, no plant more than 0.07 cm above the terrain, the deepest 4.9 cm into it;
-  - 1 209 plants through the instancer: 4.1 s, 0.07 cm above, 10.5 cm into it.
+  - 64 plants as copies: 3.3 s, no plant more than 0.12 cm above the terrain, the deepest 8.0 cm into it;
+  - 1 369 plants through the instancer: 3.5 s, 0.08 cm above, 15.5 cm into it.
 
 ## Cost
 
@@ -162,8 +164,8 @@ Measured on an M4 Mac with release builds and the real `mimea` 0.3.0.
 
 | Plants | World | `terrain.mimea` (peak RSS) | of which `mimea` | Blender | Unreal 5.9 import (editor RSS) | Unity 6000.4 import (editor RSS) | Maya 2027 (mayapy RSS) |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 58 | 512 m, 256² | — | — | — | — | — | 2.8 s, copies (2.5 GB) |
-| 1 199 | 512 m, 256² | 1.6 s (58 MB) | 0.75 s, 7 variants | 2.2 s* | 13.4 s (2.0 GB) | 0.23 s instanced / 6.9 s GameObjects | 4.1 s, instancer, 1 209 plants (3.1 GB) |
+| 64 | 512 m, 256² | — | — | — | — | — | 3.3 s, copies (3.2 GB) |
+| 1 199 | 512 m, 256² | 1.6 s (58 MB) | 0.75 s, 7 variants | 2.2 s* | 13.4 s (2.0 GB) | 0.23 s instanced / 6.9 s GameObjects | 3.5 s, instancer, 1 369 plants (4.4 GB) |
 | 1 024 | 2 km, 256² | — | — | 1.6 s (copies) | — | — | — |
 | 2 704 | 2 km, 256² | — | — | 0.95 s (instanced) | — | — | — |
 | 35 832 | 2 km, 1024² | 1.2 s (88 MB) | 1.3 s CPU, 15 variants | 5.1 s* | 25.9 s (2.5 GB) | 0.65 s (0.77 GB) | — |
