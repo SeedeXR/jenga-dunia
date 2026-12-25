@@ -33,7 +33,8 @@
 //! Mimea multiplies its own orbital velocity and current by it. The drift current is 3 % of the
 //! wind speed [E] (the wind-drift rule of thumb).
 //!
-//! ponytail: no forest-canopy shelter and no ground-normal tilt (the instance format has no tilt);
+//! ponytail: no forest-canopy shelter; plants stand upright (write the format's optional `nx`, `ny`,
+//! `nz` columns to tilt them to the ground);
 //! one wind; the current's speed is uniform, only its direction (`current` layer) varies.
 
 use jd_terrain::roads::splits;

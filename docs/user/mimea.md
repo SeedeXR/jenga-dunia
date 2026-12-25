@@ -111,14 +111,14 @@ Engines also each choose which diagonal splits a cell into two triangles. A plan
 
 **Not modelled.** These are left out:
 - shelter under a forest canopy;
-- tilting plants to the ground (the instance format has no tilt);
+- tilting plants to the ground: every plant stands upright (Mimea's instance format takes an optional ground normal, but the plugin does not write one);
 - local vortices;
 - spatially varying current speed (only its direction varies);
 - river plants.
 
 ## In the engines
 
-Planting again from the same `plants.json` replaces the earlier plants. A different file adds a second planting, even when both have the same name.
+Planting again from the same `plants.json` replaces the earlier plants. A different file adds a second planting, even when both have the same name. The Blender and Maya add-ons keep each planting's files in the project, under `exports/mimea/`, one folder per terrain, species list and mask: planting those again (another spacing or seed) replaces the plants, other species or another mask adds to them. Do not delete that folder while a saved scene uses it: the plants' textures are in it.
 
 The plugin's add-ons place the plants with Mimea's own importers, so they move. Each acts on a terrain Jenga Dunia's own bridge imported, which remembers its project, layer, grid step and region. Every check below runs headless on real Mimea assets and compares every placed plant with its row and with the terrain under it.
 

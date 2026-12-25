@@ -14,7 +14,7 @@
 import json
 import os
 import sys
-import tempfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -27,6 +27,12 @@ def _modules(mimea_folder=""):
     import jd_maya  # noqa: E402
     import mimea_maya  # noqa: E402
     return jd_maya, mimea_maya
+
+
+def planting_path(*key):
+    """`plants.json` of one planting, relative to the project's `exports/`: a saved scene keeps its textures
+    (a temporary folder is cleared), and planting the same terrain, species and mask again replaces the plants."""
+    return f"mimea/{zlib.crc32(chr(10).join(key).encode()):08x}/plants.json"
 
 
 def plant(group, species, mask="", spacing_m=40.0, seed=1, jd="", mimea_folder=""):
@@ -42,7 +48,7 @@ def plant(group, species, mask="", spacing_m=40.0, seed=1, jd="", mimea_folder="
     binary = jd_maya.jd_binary(jd)
     graph = jd_maya.run_jd(binary, ["op", "graph.list", "--project", project])
     published = {(n.get("params") or {}).get("layer", "") for n in graph.get("nodes", []) if n.get("kind", "").startswith("jd.output.height@")}
-    p = {"height": layer, "step": int(step), "spacing_m": spacing_m, "seed": seed, "path": os.path.join(tempfile.mkdtemp(prefix="jd-mimea-"), "plants.json"),
+    p = {"height": layer, "step": int(step), "spacing_m": spacing_m, "seed": seed, "path": planting_path(group.split("|")[-1], species, mask),
          "species": [{"preset": s.strip()} for s in species.split(",") if s.strip()]}
     if mask:
         p["mask"] = mask
@@ -127,7 +133,10 @@ def _check(argv):
             if hit and hit[2] >= 0:
                 up, down, hits = max(up, y - hit[0].y), max(down, hit[0].y - y), hits + 1
         rep["sampled"], rep["max_float_cm"], rep["max_sink_cm"] = hits, round(up, 3), round(down, 1)
-        rep["ok"] = len(feet) == n and hits >= 20 and up < 0.3  # 3 mm: the file's mm rounding × slope
+        plant(group, species, mask=os.environ.get("JD_MIMEA_MASK", ""), spacing_m=spacing, jd=jd)
+        rep["meadows_after_planting_again"] = len(cmds.ls("*.mimeaMeadow", recursive=True))
+        rep["in_project"] = os.path.realpath(planted["path"]).startswith(os.path.realpath(project) + os.sep)
+        rep["ok"] = rep["in_project"] and rep["meadows_after_planting_again"] == 1 and len(feet) == n and hits >= 20 and up < 0.3  # 3 mm: the file's mm rounding × slope
         rep["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)
     except Exception:  # noqa: BLE001 — the report carries the error
         import traceback

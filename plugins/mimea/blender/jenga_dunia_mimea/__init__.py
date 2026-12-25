@@ -18,7 +18,7 @@ import importlib
 import json
 import os
 import sys
-import tempfile
+import zlib
 
 import bpy
 from bpy.props import FloatProperty, IntProperty, StringProperty
@@ -46,6 +46,12 @@ def mimea_module(folder=""):
         raise RuntimeError("Mimea's Blender importer (mimea_blender.py) not found: set its folder in the add-on preferences or MIMEA_BLENDER") from None
 
 
+def planting_path(*key):
+    """`plants.json` of one planting, relative to the project's `exports/`: a saved scene keeps its textures
+    (a temporary folder is cleared), and planting the same terrain, species and mask again replaces the plants."""
+    return f"mimea/{zlib.crc32(chr(10).join(key).encode()):08x}/plants.json"
+
+
 def plant(context, terrain, species, mask="", spacing_m=40.0, seed=1, binary="", mimea_bin="", presets_dir="", mimea_folder=""):
     """Plant the Jenga Dunia `terrain` object with `species` (comma-separated Mimea presets) from the
     0..1 layer `mask` (empty = everywhere) and import the plants into a collection nested in the
@@ -61,7 +67,7 @@ def plant(context, terrain, species, mask="", spacing_m=40.0, seed=1, binary="",
     graph = br.run_jd(jd, ["op", "graph.list", "--project", project])
     published = {(n.get("params") or {}).get("layer", "") for n in graph.get("nodes", []) if n.get("kind", "").startswith("jd.output.height@")}
     params = {"height": layer, "step": int(terrain.get("jd_step", 1)), "spacing_m": spacing_m, "seed": seed,
-              "path": os.path.join(tempfile.mkdtemp(prefix="jd-mimea-"), "plants.json"),
+              "path": planting_path(terrain.name, species, mask),
               "species": [{"preset": s.strip()} for s in species.split(",") if s.strip()]}
     if mask:
         params["mask"] = mask

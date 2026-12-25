@@ -81,7 +81,13 @@ for spacing in (64.0, 40.0):  # ≈ 1 000 plants (copies), ≈ 2 700 (instanced)
     assert up < 0.003 and down < 2.0, (kind, up, down)  # never above (mm rounding × slope); sunk ≤ a cell's other split
     summary[f"{report['count']}_plants"] = {"path": kind, "seconds": round(seconds, 2), "max_float_m": round(up, 4), "max_sink_m": round(down, 3),
                                             "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)}
-    bpy.data.collections.remove(meadow)
+    # The files stay in the project (a saved scene keeps its textures), and the second planting replaced the first.
+    assert os.path.realpath(report["path"]).startswith(os.path.realpath(project) + os.sep), report["path"]
+    assert sum("mimea_meadow" in c for c in bpy.data.collections) == 1, "planting again must replace"
+other, _ = jenga_dunia_mimea.plant(bpy.context, t, "oak", spacing_m=64.0)
+assert sum("mimea_meadow" in c for c in bpy.data.collections) == 2, "other species must be a second planting"
+for c in (meadow, other):
+    bpy.data.collections.remove(c)
 for o in terrain:
     bpy.data.objects.remove(o)
 
