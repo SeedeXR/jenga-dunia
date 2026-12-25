@@ -70,9 +70,9 @@ terrain, _, _ = jenga_dunia_bridge.import_project(bpy.context, jd, project, "hei
 t = terrain_of(terrain)
 assert t["jd_step"] == 1 and t["jd_layer"] == "height", dict(t)
 bpy.context.view_layer.update()
-for spacing in (64.0, 40.0):  # ≈ 1 000 plants (copies), ≈ 2 700 (instanced)
+for spacing, species in ((64.0, "oak, grass"), (40.0, "oak,grass")):  # spaces are not another species list; ≈ 1 000 plants (copies), ≈ 2 700 (instanced)
     started = time.perf_counter()
-    meadow, report = jenga_dunia_mimea.plant(bpy.context, t, "oak, grass", spacing_m=spacing, seed=3)
+    meadow, report = jenga_dunia_mimea.plant(bpy.context, t, species, spacing_m=spacing, seed=3)
     seconds = time.perf_counter() - started
     bpy.context.view_layer.update()
     kind, pts = feet(meadow)

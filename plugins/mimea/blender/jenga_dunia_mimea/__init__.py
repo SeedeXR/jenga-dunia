@@ -66,9 +66,10 @@ def plant(context, terrain, species, mask="", spacing_m=40.0, seed=1, binary="",
     project, layer = terrain["jd_project"], terrain["jd_layer"]
     graph = br.run_jd(jd, ["op", "graph.list", "--project", project])
     published = {(n.get("params") or {}).get("layer", "") for n in graph.get("nodes", []) if n.get("kind", "").startswith("jd.output.height@")}
+    names = [s.strip() for s in species.split(",") if s.strip()]
     params = {"height": layer, "step": int(terrain.get("jd_step", 1)), "spacing_m": spacing_m, "seed": seed,
-              "path": planting_path(terrain.name, species, mask),
-              "species": [{"preset": s.strip()} for s in species.split(",") if s.strip()]}
+              "path": planting_path(terrain.name, ",".join(names), mask),
+              "species": [{"preset": s} for s in names]}
     if mask:
         params["mask"] = mask
     if "jd_region" in terrain:

@@ -48,8 +48,9 @@ def plant(group, species, mask="", spacing_m=40.0, seed=1, jd="", mimea_folder="
     binary = jd_maya.jd_binary(jd)
     graph = jd_maya.run_jd(binary, ["op", "graph.list", "--project", project])
     published = {(n.get("params") or {}).get("layer", "") for n in graph.get("nodes", []) if n.get("kind", "").startswith("jd.output.height@")}
-    p = {"height": layer, "step": int(step), "spacing_m": spacing_m, "seed": seed, "path": planting_path(group.split("|")[-1], species, mask),
-         "species": [{"preset": s.strip()} for s in species.split(",") if s.strip()]}
+    names = [s.strip() for s in species.split(",") if s.strip()]
+    p = {"height": layer, "step": int(step), "spacing_m": spacing_m, "seed": seed, "path": planting_path(group.split("|")[-1], ",".join(names), mask),
+         "species": [{"preset": s} for s in names]}
     if mask:
         p["mask"] = mask
     if "depth" in published:
@@ -133,7 +134,7 @@ def _check(argv):
             if hit and hit[2] >= 0:
                 up, down, hits = max(up, y - hit[0].y), max(down, hit[0].y - y), hits + 1
         rep["sampled"], rep["max_float_cm"], rep["max_sink_cm"] = hits, round(up, 3), round(down, 1)
-        plant(group, species, mask=os.environ.get("JD_MIMEA_MASK", ""), spacing_m=spacing, jd=jd)
+        plant(group, species.replace(",", " , "), mask=os.environ.get("JD_MIMEA_MASK", ""), spacing_m=spacing, jd=jd)  # spaces are not another species list
         rep["meadows_after_planting_again"] = len(cmds.ls("*.mimeaMeadow", recursive=True))
         rep["in_project"] = os.path.realpath(planted["path"]).startswith(os.path.realpath(project) + os.sep)
         rep["ok"] = rep["in_project"] and rep["meadows_after_planting_again"] == 1 and len(feet) == n and hits >= 20 and up < 0.3  # 3 mm: the file's mm rounding × slope
