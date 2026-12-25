@@ -45,6 +45,7 @@ Round 1 (2026-10-19): research and architecture only; no code. Diagrams are Merm
 - [Competitive capability matrix](research/competitive-matrix.md)
 - [World Creator (primary reference)](research/world-creator.md)
 - [Gaea and World Machine](research/gaea-world-machine.md)
+- [Terragen](research/terragen-2026-12-25.md)
 - [Open-source terrain tools and REA](research/opensource-rea.md)
 - [File formats, SDKs, engines, DCCs](research/formats-sdks.md)
 - [Technology stack — Tauri, wgpu, Rust crates, MCP, CI](research/stack.md)
