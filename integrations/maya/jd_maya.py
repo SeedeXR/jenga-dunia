@@ -7,6 +7,7 @@
 #
 # The terrain FBX is in the export frame (+x east, +y up, +z south, metres) and Maya is Y-up in
 # centimetres, so the FBX import scales it ×100. `jd` comes from JD_BIN or PATH.
+import itertools
 import json
 import os
 import shutil
@@ -33,11 +34,29 @@ def run_jd(binary, args):
     return last["result"]
 
 
+def _import_fbx(path, group):
+    """Import `path` as new nodes under a new group; the FBX goes, the textures Maya unpacked beside it stay."""
+    import maya.cmds as cmds
+    import maya.mel as mel
+
+    cmds.loadPlugin("fbxmaya", quiet=True)
+    before = set(cmds.ls(assemblies=True))
+    mode = mel.eval("FBXImportMode -q")
+    mel.eval("FBXImportMode -v add")  # Maya's default, merge, writes over the scene's nodes of the same name
+    try:
+        cmds.file(path, i=True, type="FBX", ignoreVersion=True, options="fbx")
+    finally:
+        mel.eval(f"FBXImportMode -v {mode}")
+    os.remove(path)
+    return cmds.group([n for n in cmds.ls(assemblies=True) if n not in before], name=group)
+
+
 def import_project(project, layer="height", step=0, jd="", water=True, effects=True):
     """Import the terrain into a group `JD_<project>` tagged with jdProject, jdLayer and jdStep (the
     mesh's grid step, for a plugin planting on it). With `water`, the project's rivers, lakes and falls
     come in as `JD_<project>_water`; with `effects`, the look's effects as the editable `JD_Effects`
-    (jd_effects.py). Returns (group, the terrain export's report)."""
+    (jd_effects.py). The textures go into Maya's project, `sourceimages/JengaDunia/<project>`, a folder
+    for each import. Returns (group, the terrain export's report)."""
     import maya.cmds as cmds
 
     binary = jd_binary(jd)
@@ -45,15 +64,15 @@ def import_project(project, layer="height", step=0, jd="", water=True, effects=T
         raise RuntimeError("jd CLI not found: set JD_BIN or put `jd` on PATH")
     project = os.path.abspath(project)
     name = os.path.splitext(os.path.basename(project))[0]
-    out = tempfile.mkdtemp(prefix="jd-maya-")
+    # The scene reads its textures from disk for as long as it lives: into Maya's project, not a temp folder.
+    images = os.path.join(cmds.workspace(query=True, rootDirectory=True), "sourceimages", "JengaDunia", name)
+    out = next(d for d in (os.path.join(images, f"terrain_{i}") for i in itertools.count(1)) if not os.path.exists(d))
+    os.makedirs(out)
     params = {"layer": layer, "path": os.path.join(out, f"{layer}.fbx")}
     if step > 0:
         params["step"] = step
     report = run_jd(binary, ["op", "terrain.export_mesh", "--project", project, "--params", json.dumps(params)])
-    cmds.loadPlugin("fbxmaya", quiet=True)
-    before = set(cmds.ls(assemblies=True))
-    cmds.file(params["path"], i=True, type="FBX", ignoreVersion=True, options="fbx")
-    group = cmds.group([n for n in cmds.ls(assemblies=True) if n not in before], name=f"JD_{name}")
+    group = _import_fbx(params["path"], f"JD_{name}")
     for attr, value in (("jdProject", project), ("jdLayer", layer)):
         cmds.addAttr(group, longName=attr, dataType="string")
         cmds.setAttr(f"{group}.{attr}", value, type="string")
@@ -68,15 +87,11 @@ def import_project(project, layer="height", step=0, jd="", water=True, effects=T
         except RuntimeError as e:  # water nodes, but no water in this world
             cmds.warning(str(e))
         else:
-            before = set(cmds.ls(assemblies=True))
-            cmds.file(path, i=True, type="FBX", ignoreVersion=True, options="fbx")
-            wet = [cmds.group([n for n in cmds.ls(assemblies=True) if n not in before], name=f"JD_{name}_water")]
+            wet = [_import_fbx(path, f"JD_{name}_water")]
     if effects and run_jd(binary, ["op", "project.info", "--project", project]).get("look", {}).get("effects"):
         import jd_effects
 
-        # The scene reads the maps from disk for as long as it lives: into Maya's project, not a temp folder.
-        maps = os.path.join(cmds.workspace(query=True, rootDirectory=True), "sourceimages", "JengaDunia", name)
-        made = run_jd(binary, ["op", "effects.export", "--project", project, "--params", json.dumps({"dir": maps, "layer": layer})])
+        made = run_jd(binary, ["op", "effects.export", "--project", project, "--params", json.dumps({"dir": images, "layer": layer})])
         jd_effects.import_effects(os.path.join(made["dir"], "effects.json"), [group], wet)
     return group, report
 
@@ -102,7 +117,8 @@ def install_menu():
 
 
 def _check(argv):
-    """Headless: import a project and report the terrain group and its tags."""
+    """Headless: import a project twice, save, reopen: both grounds are there with their tags, and
+    every texture is in Maya's project (here a scratch one), none of it in the system's temp folder."""
     import maya.standalone
 
     maya.standalone.initialize(name="python")
@@ -110,9 +126,21 @@ def _check(argv):
 
     rep = {"ok": False}
     try:
-        group, report = import_project(argv[1], jd=argv[0])
-        rep.update(group=group, vertices=report["vertices"], step=cmds.getAttr(group + ".jdStep"), layer=cmds.getAttr(group + ".jdLayer"))
-        rep["ok"] = report["vertices"] > 0 and rep["step"] == report["step"]
+        with tempfile.TemporaryDirectory(prefix="jd-maya-check-") as work:
+            work = os.path.realpath(work)
+            cmds.workspace(work, openWorkspace=True)
+            group, report = import_project(argv[1], jd=argv[0])
+            again, _ = import_project(argv[1], jd=argv[0])
+            cmds.file(rename=os.path.join(work, "scene.ma"))
+            cmds.file(save=True, type="mayaAscii")
+            cmds.file(os.path.join(work, "scene.ma"), open=True, force=True)
+            rep.update(group=group, again=again, vertices=report["vertices"], step=cmds.getAttr(group + ".jdStep"), layer=cmds.getAttr(group + ".jdLayer"))
+            rep["grounds"] = [cmds.polyEvaluate(cmds.listRelatives(g, allDescendents=True, type="mesh", fullPath=True), vertex=True) for g in (group, again)]
+            textures = [os.path.realpath(cmds.getAttr(t + ".fileTextureName")) for t in cmds.ls(type="file")]
+            rep["textures"] = [os.path.relpath(t, work) for t in textures]
+            kept = all(os.path.isfile(t) and t.startswith(os.path.join(work, "sourceimages", "JengaDunia") + os.sep) for t in textures)
+            rep["ok"] = kept and len(set(textures)) >= 2 and rep["grounds"][0] == rep["grounds"][1] > 0 and rep["step"] == report["step"]
+            cmds.file(new=True, force=True)
     except Exception as e:  # noqa: BLE001 — the report carries the error
         rep["error"] = str(e)
     print("JD_MAYA_IMPORT " + json.dumps(rep))

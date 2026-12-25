@@ -149,7 +149,7 @@ The plugin's add-ons place the plants with Mimea's own importers, so they move. 
   - Positions match to 0.2 mm, no plant is more than 5.6 mm over the terrain, and the deepest is 0.16 m into it.
 
 **Maya** (`plugins/mimea/maya/jd_mimea_maya.py`):
-- Import the terrain with Jenga Dunia's `integrations/maya/jd_maya.py`: `jd_maya.import_project(project)` or **Jenga Dunia ▸ Import project…**. That gives a group `JD_<project>` tagged with the project, layer and step.
+- Import the terrain with Jenga Dunia's `integrations/maya/jd_maya.py`: `jd_maya.import_project(project)` or **Jenga Dunia ▸ Import project…**. That gives a group `JD_<project>` tagged with the project, layer and step. Its texture is kept in Maya's project, under `sourceimages/JengaDunia/<project>`.
 - Then call `jd_mimea_maya.plant(group, "oak, grass", mask=…)`, or select the group and choose **Jenga Dunia ▸ Plant with Mimea…**.
 - Mimea's `mimea_maya.import_meadow` places the plants under the group: one deformed copy per plant up to 200 plants, and above that a Maya instancer whose plants share wind-driven sources by place along the wind and by facing (each leans downwind, within 45°), all with Mimea's `mimeaFlow` deformer (compiled when Mimea built it for this Maya, else Python).
 - Maya is Y-up in centimetres, and the FBX import scales the metre file ×100, so terrain and plants line up with no transform.

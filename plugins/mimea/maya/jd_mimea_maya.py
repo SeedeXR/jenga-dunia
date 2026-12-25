@@ -14,6 +14,7 @@
 import json
 import os
 import sys
+import tempfile
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -103,6 +104,7 @@ def _check(argv):
     rep = {"ok": False, "maya": cmds.about(version=True)}
     try:
         jd_maya, _ = _modules()
+        cmds.workspace(tempfile.mkdtemp(prefix="jd-maya-check-"), openWorkspace=True)  # not the user's Maya project
         t0 = time.time()
         group, _ = jd_maya.import_project(project, jd=jd)
         meadow, planted = plant(group, species, mask=os.environ.get("JD_MIMEA_MASK", ""), spacing_m=spacing, jd=jd)
